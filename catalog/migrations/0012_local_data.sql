@@ -81,27 +81,16 @@ CREATE TABLE IF NOT EXISTS eolab_local.cleanup (
     reason text
 );
 INSERT INTO eolab_local.cleanup DEFAULT VALUES ON CONFLICT DO NOTHING;
--- An orphan review must never authorize a Catalog deletion, or vice versa.
-ALTER TABLE eolab_local.cleanup
-    ADD COLUMN IF NOT EXISTS orphans jsonb NOT NULL DEFAULT '[]',
-    ADD COLUMN IF NOT EXISTS orphan_review_id uuid,
-    ADD COLUMN IF NOT EXISTS orphan_since timestamptz,
-    ADD COLUMN IF NOT EXISTS orphan_approved boolean NOT NULL DEFAULT false,
-    ADD COLUMN IF NOT EXISTS orphan_reason text,
-    ADD COLUMN IF NOT EXISTS orphan_files bigint NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS orphan_bytes bigint NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS eolab_local.retired (
     version text PRIMARY KEY,
     review_id uuid NOT NULL,
     scope text NOT NULL,
-    source text,
+    source text NOT NULL,
     receipt text NOT NULL,
     next_attempt timestamptz NOT NULL DEFAULT now(),
     blocked text
 );
--- Only explicitly approved, unreferenced cache versions lack a source path.
-ALTER TABLE eolab_local.retired ALTER COLUMN source DROP NOT NULL;
 
 CREATE TABLE IF NOT EXISTS eolab_local.cleanup_history (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

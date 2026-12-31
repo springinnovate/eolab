@@ -1768,7 +1768,6 @@ def _review_scan(
     *,
     publications: AsyncMock | None = None,
     protected: tuple[Path, ...] = (),
-    incomplete: bool = False,
 ) -> dict[str, Any]:
     """Run source verification, real Catalog inventory and a cleanup decision.
 
@@ -1776,7 +1775,6 @@ def _review_scan(
         worker: Deployment whose database and mount should be inspected.
         publications: Optional GeoServer inventory result.
         protected: Folders excluded because their discovery failed.
-        incomplete: Signal a dataset indexing failure during this scan.
 
     Returns:
         Administrator view after the transaction commits.
@@ -1798,7 +1796,6 @@ def _review_scan(
             source_paths=tuple(worker.store.mount / path for path in worker.directories),
         ))
     assert status.state == "completed", status.error
-    plan.incomplete = incomplete
     asyncio.run(plan.commit(plan))
     return worker.store.status()["cleanup"]
 
@@ -1810,119 +1807,6 @@ def _age_report(db: psycopg.Connection) -> None:
         db: Disposable Catalog connection.
     """
     db.execute("UPDATE eolab_local.cleanup SET first_missing = first_missing - interval '24 hours'")
-
-
-@pytest.mark.parametrize("outcome", ["remove", "returned", "linked-claim", "unknown-entry", "invalid-peer"])
-def test_orphan_review_preserves_catalog_copies_and_requires_current_approval(
-    mirror: tuple[MirrorWorker, psycopg.Connection, Path], outcome: str
-) -> None:
-    """Find lost queue records without mistaking a missing row for permission to delete.
-
-    Args:
-        mirror: Disposable deployment with real Catalog, scanner and copy worker.
-        outcome: Normal removal, a returning alias or a changed claim directory at release.
-    """
-    worker, db, source = mirror
-    store = worker.store
-    (item, version), (_, current) = _queue_rasters(worker, db, source, 2)
-    assert worker.run_once(db) and worker.run_once(db)
-    saved = db.execute("SELECT content FROM pgstac.items WHERE id = %s", (item,)).fetchone()[0]
-    db.execute("DELETE FROM eolab_local.transfers")
-    assert _review_scan(worker)["orphan_count"] == 0
-    db.execute("DELETE FROM pgstac.items WHERE id = %s", (item,))
-    status = _review_scan(worker)
-    assert not status["enabled"] and status["items"] == 0
-    assert status["orphan_count"] == status["orphan_files"] == 1
-    assert status["orphan_bytes"] == version.size_bytes
-    assert version.published(store.root) and not worker.run_once(db)
-    app = FastAPI()
-    app.include_router(create_local_data_router(store, "test-password"))
-    path = "/api/admin/local-data/cleanup"
-    with TestClient(app) as client:
-        assert client.get(path).status_code == 401
-        client.auth = ("admin", "test-password")
-        page = client.get(path)
-        assert str(store.mount) not in page.text and "receipt" not in page.text
-        assert page.json()["orphans"] == [{"version": version.key, "files": 1}]
-        assert client.get(path + "?offset=50").json()["orphans"] == []
-        approval = {"action": "approve_orphans", "review_id": page.json()["orphan_review_id"]}
-        assert client.post(path, json=approval).status_code == 403
-        client.headers["X-EOLab-Admin"] = "1"
-        assert client.post(path, json=approval).status_code == 409
-        assert store.decide_cleanup("enable", status["review_id"])
-        assert not _review_scan(worker)["queued"]
-        assert client.post(path, json={**approval, "review_id": str(status["review_id"])}).status_code == 409
-        assert client.post(path, json=approval).status_code == 204
-        assert not _review_scan(worker)["queued"]
-        db.execute("UPDATE eolab_local.cleanup SET orphan_since = now() - interval '25 hours'")
-        published = AsyncMock(return_value=True)
-        assert not _review_scan(worker, publications=published)["queued"]
-        published.assert_awaited_once_with({version.key})
-        assert _review_scan(worker)["queued"] == 1
-        assert client.post(path, json=approval).status_code == 409
-
-    with local_reads():
-        assert version.published(store.root)
-        assert not worker.run_once(db)
-        assert "reader" in store.status()["cleanup"]["blocked"]
-    if outcome == "returned":
-        _commit(db, {**saved, "id": "restored-under-another-name"})
-    elif outcome != "remove":
-        directory = receipt_directory(store.root, version.key)
-        claim = directory / store.owner(db).hex
-        if outcome == "unknown-entry":
-            unexpected = directory / "unrelated.tmp"
-            unexpected.touch()
-        else:
-            if outcome == "linked-claim":
-                claim.unlink()
-            unexpected = claim if outcome == "linked-claim" else directory / ("f" * 32)
-            unexpected.symlink_to(source)
-        db.execute("UPDATE eolab_local.retired SET next_attempt = now()")
-        assert not worker.run_once(db)
-        assert version.published(store.root) and claim.exists() and unexpected.exists()
-        assert store.status()["cleanup"]["queued"] == 1
-        unexpected.unlink()
-        if outcome == "linked-claim":
-            claim.touch()
-    db.execute("UPDATE eolab_local.retired SET next_attempt = now()")
-    assert worker.run_once(db)
-    assert bool(version.published(store.root)) == (outcome == "returned")
-    assert current.published(store.root) and version.source.is_file()
-    assert store.status()["cleanup"]["queued"] == 0
-    assert not _review_scan(worker)["orphan_count"]
-
-
-def test_orphan_and_catalog_approvals_are_independent(
-    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
-) -> None:
-    """Keep mixed report pages ordered and preserve each decision's own blockers.
-
-    Args:
-        mirror: Local storage with one missing item and one lost Catalog record.
-    """
-    worker, db, source = mirror
-    store = worker.store
-    (item, version), (missing, current) = _queue_rasters(worker, db, source, 2)
-    assert worker.run_once(db) and worker.run_once(db)
-    db.execute("DELETE FROM pgstac.items WHERE id = %s", (item,))
-    current.source.rename(current.source.with_suffix(".saved"))
-    report = _review_scan(worker)
-    assert report["items"] == report["orphan_count"] == 1
-    assert store.cleanup_report(0)["items"][0]["item"] == missing
-    page = store.cleanup_report(1)
-    assert not page["items"] and page["orphans"] == [{"version": version.key, "files": 1}]
-    assert store.decide_cleanup("enable", report["review_id"])
-    assert store.decide_cleanup("approve_orphans", report["orphan_review_id"])
-    db.execute("UPDATE eolab_local.cleanup SET orphan_since = now() - interval '25 hours'")
-    blocked = _review_scan(worker, publications=AsyncMock(return_value=True))
-    assert "GeoServer" in blocked["orphan_reason"] and not blocked["approved"]
-    assert store.decide_cleanup("approve", report["review_id"])
-    assert store.status()["cleanup"]["orphan_reason"] == blocked["orphan_reason"]
-    assert store.decide_cleanup("pause", None)
-    paused = store.status()["cleanup"]
-    assert not paused["orphan_approved"] and not paused["approved"]
-    assert not _review_scan(worker)["queued"]
 
 
 def test_orphan_bytes_require_all_shared_links_and_verified_ownership(
@@ -1950,36 +1834,94 @@ def test_orphan_bytes_require_all_shared_links_and_verified_ownership(
         store.record_access((version.key,))
         assert worker.run_once(db)
     db.execute("DELETE FROM pgstac.items WHERE id = 'one'")
-    first = _review_scan(worker)
-    assert first["orphan_count"] == 1 and first["orphan_files"] == 2
-    assert first["orphan_bytes"] == 128
-    assert store.decide_cleanup("enable", first["review_id"])
-    assert store.decide_cleanup("approve_orphans", first["orphan_review_id"])
+    first = store.orphan_report()
+    assert len(first["copies"]) == 1 and first["exclusive_bytes"] == 128
+    copy = first["copies"][0]
+    assert copy["files"] == 2 and copy["size_bytes"] == 41_128
+    assert copy["example"] == "one.bin" and copy["exclusive_bytes"] == 128
+    assert copy["location"] == versions[0].directory(store.root).relative_to(store.root).as_posix()
     db.execute("DELETE FROM pgstac.items WHERE id = 'two'")
-    both = _review_scan(worker)
-    assert both["orphan_count"] == 2 and both["orphan_bytes"] == 41_256
-    assert not both["orphan_approved"] and both["orphan_review_id"] != first["orphan_review_id"]
+    both = store.orphan_report()
+    assert len(both["copies"]) == 2 and both["exclusive_bytes"] == 41_256
+    assert [entry["exclusive_bytes"] for entry in both["copies"]] == [128, 128]
     unknown = store.root / "preserve"
     os.link(versions[0].directory(store.root) / member.name, unknown)
-    assert _review_scan(worker)["orphan_bytes"] == 256
+    assert store.orphan_report()["exclusive_bytes"] == 256
     receipt = receipt_directory(store.root, versions[0].key) / "files.json"
     receipt.write_text("not json")
-    assert _review_scan(worker)["orphan_count"] == 1
+    partial = store.orphan_report()
+    assert partial["unverified"] == 1 and len(partial["copies"]) == 1
     assert unknown.read_bytes() == member.read_bytes()
 
 
-@pytest.mark.parametrize("queued", [False, True])
-def test_orphan_review_resets_on_scan_failure_and_protects_other_sites(
+def test_orphan_report_keeps_catalog_aliases_and_never_removes_files(
     mirror: tuple[MirrorWorker, psycopg.Connection, Path],
-    second_deployment: tuple[MirrorWorker, psycopg.Connection],
-    queued: bool,
 ) -> None:
-    """A gap in scan evidence or a peer's claim must stop unreferenced copy removal.
+    """Compare with the saved Catalog during a NAS outage without granting cleanup authority.
 
     Args:
-        mirror: First database and NAS.
-        second_deployment: Second Catalog with the same managed volume.
-        queued: Whether the approved proposal reached the worker queue before the scan failed.
+        mirror: One deployment with real copies and a temporary mount.
+    """
+    worker, db, source = mirror
+    store = worker.store
+    (item, version), (_, current) = _queue_rasters(worker, db, source, 2)
+    assert worker.run_once(db) and worker.run_once(db)
+    saved = db.execute("SELECT content FROM pgstac.items WHERE id = %s", (item,)).fetchone()[0]
+    db.execute("DELETE FROM eolab_local.transfers")
+    report = _review_scan(worker)
+    assert store.decide_cleanup("enable", report["review_id"])
+    app = FastAPI()
+    app.include_router(create_local_data_router(store, "test-password"))
+    route = "/api/admin/local-data/orphans"
+    with TestClient(app) as client:
+        assert client.get(route).status_code == 401
+        client.auth = ("admin", "test-password")
+        assert client.get(route).json()["copies"] == []
+        db.execute("DELETE FROM pgstac.items WHERE id = %s", (item,))
+        for _ in range(2):
+            _age_report(db)
+            assert _review_scan(worker)["queued"] == 0
+        assert not worker.run_once(db)
+        before = store.status()["cleanup"]
+        offline = store.mount.rename(store.mount.with_name("offline"))
+        with pytest.raises(OSError):
+            _review_scan(worker)
+        with local_reads():
+            local = version.published(store.root)
+            assert local is not None
+            response = client.get(route)
+            assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+            assert str(store.mount) not in response.text and str(store.root) not in response.text
+            assert "receipt" not in response.text and str(store.owner(db)) not in response.text
+            data = response.json()
+            assert data["scan_unfinished"] and data["last_scan"] and not data["unverified"]
+            assert data["copies"] == [{
+                "version": version.key, "files": 1, "other_site": False,
+                "example": None, "location": local.relative_to(store.root).as_posix(),
+                "size_bytes": version.size_bytes, "exclusive_bytes": version.size_bytes,
+            }]
+            assert client.post(route).status_code == 405
+        assert not worker.run_once(db) and current.published(store.root) and local.is_file()
+        after = store.status()["cleanup"]
+        assert after["queued"] == 0 and before["history"] == after["history"]
+        _commit(db, {**saved, "id": "restored-under-another-name"})
+        assert not client.get(route).json()["copies"]
+        offline.rename(store.mount)
+        assert not _review_scan(worker)["queued"] and local.is_file()
+        db.execute("UPDATE pgstac.items SET content = '{}'::jsonb")
+        assert client.get(route).status_code == 503
+        assert local.is_file()
+
+
+def test_orphan_report_distinguishes_another_sites_copies(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+    second_deployment: tuple[MirrorWorker, psycopg.Connection],
+) -> None:
+    """List shared claims with zero exclusive bytes and omit peer-only records.
+
+    Args:
+        mirror: First Catalog with one local copy.
+        second_deployment: Other Catalog sharing the local volume.
     """
     worker, db, source = mirror
     other, peer = second_deployment
@@ -1988,33 +1930,18 @@ def test_orphan_review_resets_on_scan_failure_and_protects_other_sites(
     version = catalog_version(worker.store.mount, item["assets"]["data"])
     assert version is not None
     db.execute("DELETE FROM pgstac.items")
-    report = _review_scan(worker)
-    assert worker.store.decide_cleanup("enable", report["review_id"])
-    assert worker.store.decide_cleanup("approve_orphans", report["orphan_review_id"])
-    db.execute("UPDATE eolab_local.cleanup SET orphan_since = now() - interval '25 hours'")
-    if queued:
-        assert _review_scan(worker)["queued"] == 1
-    incomplete = _review_scan(worker, incomplete=True)
-    assert not incomplete["queued"] and not incomplete["orphan_approved"]
-    assert "scan errors" in incomplete["orphan_reason"]
-    if queued:
-        assert incomplete["history"][0]["action"] == "scan_incomplete"
-    assert not worker.run_once(db) and version.published(worker.store.root)
-    updated = _review_scan(worker)
-    assert updated["orphan_review_id"] != report["orphan_review_id"]
-    assert worker.store.decide_cleanup("approve_orphans", updated["orphan_review_id"])
-    db.execute("UPDATE eolab_local.cleanup SET orphan_since = now() - interval '25 hours'")
-    marker = worker.store.mount / worker.check_file
-    missing = marker.rename(marker.with_suffix(".offline"))
-    with pytest.raises(OSError):
-        _review_scan(worker)
-    assert not worker.run_once(db)
-    missing.rename(marker)
-    assert not _review_scan(worker)["orphan_approved"]
+    assert other.store.orphan_report()["copies"] == []
     _admit(other, peer, source)
     assert other.run_once(peer)
-    assert not _review_scan(worker)["orphan_count"]
-    assert version.published(worker.store.root) is not None
+    shared = worker.store.orphan_report()
+    assert shared["copies"][0]["other_site"] and shared["exclusive_bytes"] == 0
+    assert shared["copies"][0]["exclusive_bytes"] == 0
+    directory = receipt_directory(worker.store.root, version.key)
+    marker = directory / worker.store.owner(db).hex
+    marker.unlink()
+    marker.symlink_to(source)
+    assert not worker.store.orphan_report()["copies"]
+    assert marker.is_symlink() and version.published(worker.store.root)
 
 
 def test_cleanup_requires_current_admin_review_and_two_verified_scans(
@@ -2113,6 +2040,7 @@ def test_cleanup_defers_active_reads_and_rechecks_tickets_on_restart(
     _age_report(db)
     assert _review_scan(worker)["queued"] == 1
     assert db.execute("SELECT count(*) FROM pgstac.items").fetchone() == (9,)
+    assert not worker.store.orphan_report()["copies"]
     with local_reads():
         local = version.published(worker.store.root)
         assert local is not None

@@ -4,6 +4,7 @@ import asyncio
 from typing import Any, Literal
 from uuid import UUID
 
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -67,12 +68,12 @@ class CleanupDecision(BaseModel):
     """Approve a reviewed set or change local cleanup mode without accepting paths.
 
     Attributes:
-        action: Change cleanup mode or approve a Catalog or local-only proposal.
+        action: Enable automatic cleanup, pause it or approve a bulk removal.
         review_id: Opaque identifier of the reviewed scan, optional when pausing.
     """
 
     model_config = ConfigDict(extra="forbid")
-    action: Literal["enable", "pause", "approve", "approve_orphans"]
+    action: Literal["enable", "pause", "approve"]
     review_id: UUID | None = None
 
 
@@ -103,16 +104,37 @@ def create_local_data_router(store: MirrorStore, password: str) -> APIRouter:
         store.request_resync()
         return Response(status_code=202, headers={"Cache-Control": "private, no-store"})
 
+    @router.get("/orphans")
+    def orphans(response: Response) -> dict[str, Any]:
+        """List managed local copies missing from this site's saved Catalog.
+
+        Args:
+            response: Response carrying private cache directives.
+
+        Returns:
+            A read-only report with managed relative locations and byte estimates.
+
+        Raises:
+            HTTPException: A storage or Catalog error prevents a reliable report.
+        """
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            return store.orphan_report()
+        except (OSError, RuntimeError, ValueError, psycopg.Error) as error:
+            raise HTTPException(
+                503, "Could not check local copies. Check local storage and the Catalog, then try again."
+            ) from error
+
     @router.get("/cleanup")
     def report(response: Response, offset: int = Query(0, ge=0, le=2147483597)) -> dict[str, Any]:
         """Page through the exact removal set available for review.
 
         Args:
             response: Response carrying private cache directives.
-            offset: First entry across Catalog items and unreferenced versions.
+            offset: First Catalog item to include.
 
         Returns:
-            Separate proposal IDs and up to 50 items and unreferenced copies combined.
+            Current review ID and up to 50 items with relative local paths.
         """
         response.headers["Cache-Control"] = "private, no-store"
         return store.cleanup_report(offset)

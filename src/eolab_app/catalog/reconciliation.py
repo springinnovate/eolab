@@ -30,8 +30,6 @@ class RemovalPlan:
         missing: Missing mounted Items verified during reconciliation.
         replaced: Superseded descriptor or temporal ownership.
         temporal: Temporal descriptors mapped to their newly published Item IDs.
-        incomplete: Some datasets could not be indexed, so the inventory cannot
-            establish which local copies have lost all their references.
     """
 
     begin: Callable[[], Awaitable[None]]
@@ -39,14 +37,12 @@ class RemovalPlan:
     missing: set[tuple[str, str]] = field(default_factory=set)
     replaced: set[tuple[str, str]] = field(default_factory=set)
     temporal: dict[str, str] = field(default_factory=dict)
-    incomplete: bool = False
 
     async def start(self) -> None:
         """Discard the previous scan's observations before taking a new inventory."""
         self.missing.clear()
         self.replaced.clear()
         self.temporal.clear()
-        self.incomplete = False
         await self.begin()
 
 

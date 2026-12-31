@@ -12,27 +12,6 @@ import psycopg
 
 from eolab_app.local_data.ownership import lock_copy
 from eolab_app.local_data.review import source_absent, verify_scope
-from eolab_app.local_data.store import catalog_copy_keys
-
-
-def _catalog_uses_copy(db: psycopg.Connection, mount: Path, key: str) -> bool:
-    """Recheck every Catalog alias before releasing a copy with no known source.
-
-    Args:
-        db: Worker transaction holding the cleanup row against new scans.
-        mount: Current NAS root.
-        key: Reviewed version that may have returned without a queue entry.
-
-    Returns:
-        Whether any admitted asset identifies this version.
-
-    Raises:
-        ValueError: An incomplete Catalog item precludes a safe decision.
-        psycopg.Error: The inventory could not be read.
-    """
-    with db.cursor(name="recheck_local_references") as cursor:
-        cursor.execute("SELECT collection, content->'assets' FROM pgstac.items")
-        return any(key in catalog_copy_keys(mount, collection, assets) for collection, assets in cursor)
 
 
 def retire_one(
@@ -73,16 +52,12 @@ def retire_one(
                 or verify_scope(mount, directories, check_file) != scope
             ):
                 raise OSError("Unverified source")
-            if source is None:
-                in_use = _catalog_uses_copy(db, mount, key)
-            else:
-                in_use = not source_absent(mount, directories, source) or db.execute(
-                    """SELECT FROM eolab_local.transfers t JOIN pgstac.items i
-                       ON i.collection = t.collection AND i.id = t.item_id
-                       WHERE t.version = %s AND i.content->'assets' ? t.asset_key LIMIT 1""",
-                    (key,),
-                ).fetchone() is not None
-            if in_use:
+            if not source_absent(mount, directories, source) or db.execute(
+                """SELECT FROM eolab_local.transfers t JOIN pgstac.items i
+                   ON i.collection = t.collection AND i.id = t.item_id
+                   WHERE t.version = %s AND i.content->'assets' ? t.asset_key LIMIT 1""",
+                (key,),
+            ).fetchone() is not None:
                 action = "cancelled"
             else:
                 with lock_copy(root, key) as copy:
@@ -105,11 +80,6 @@ def retire_one(
                 (reason, key),
             )
             return False
-        if source is None and action != "cancelled":
-            db.execute(
-                """UPDATE eolab_local.transfers SET state = 'skipped', requested_at = NULL
-                   WHERE version = %s""", (key,),
-            )
         db.execute(
             """INSERT INTO eolab_local.cleanup_history
                (review_id, action, version, files, size_bytes) VALUES (%s, %s, %s, %s, %s)""",

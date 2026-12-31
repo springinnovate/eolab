@@ -1,11 +1,10 @@
-"""Review Catalog removals and unreferenced local copies on mirrored sites.
+"""Removal policy for missing and replaced Catalog items on mirrored sites.
 
 The cleanup report ties each proposal to a specific source, scan folders,
 Catalog items and local copies. Automatic cleanup requires matching scans
 across the waiting period, a check for published layers and administrator
 approval for large proposals. One transaction removes the approved Catalog
-items and queues their local copies for the worker. Copies that have
-already lost every Catalog reference require a separate, explicit decision.
+items and queues their local copies for the worker.
 """
 
 import asyncio
@@ -26,8 +25,8 @@ from eolab_app.catalog.asset_access import get_asset_source_href
 from eolab_app.catalog.collections import SCAN_COLLECTION_IDENTIFIERS
 from eolab_app.catalog.pgstac import catalog_item_source, delete_catalog_batches
 from eolab_app.catalog.reconciliation import RemovalPlan, catalog_item_is_missing
-from eolab_app.local_data.ownership import describe_copy, unreferenced_copies
-from eolab_app.local_data.store import MirrorStore, catalog_copy_keys, catalog_version
+from eolab_app.local_data.ownership import describe_copy
+from eolab_app.local_data.store import MirrorStore, catalog_version
 from eolab_app.mounted_data import LocalDataset
 from eolab_app.scan_source import verify_scan_source
 
@@ -124,8 +123,6 @@ class CleanupReview:
                 """UPDATE eolab_local.cleanup
                    SET scanning = %s, approved = approved AND scanning IS NULL,
                        review_id = CASE WHEN scanning IS NULL THEN review_id END,
-                       orphan_approved = orphan_approved AND scanning IS NULL,
-                       orphan_review_id = CASE WHEN scanning IS NULL THEN orphan_review_id END,
                        reason = 'Cleanup is paused until a full scan succeeds.'""",
                 (self._scan,),
             )
@@ -220,99 +217,6 @@ class CleanupReview:
                 ))
         return entries
 
-    async def _review_orphans(
-        self,
-        db: psycopg.AsyncConnection,
-        state: dict[str, Any],
-        incomplete: bool,
-        enabled: bool,
-    ) -> None:
-        """Review local versions missing from all current Catalog assets.
-
-        Keep this decision independent of ordinary Catalog retirements. With
-        no original asset to check, every set needs explicit approval.
-
-        Args:
-            db: Transaction holding the cleanup row for this completed scan.
-            state: Previous scan and decisions, including this site's owner ID.
-            incomplete: Some sources failed indexing during this scan.
-            enabled: Cleanup is enabled for the current verified scope.
-
-        Raises:
-            psycopg.Error: The inventory or decision could not be persisted.
-            OSError: A local inventory or approved receipt changed unexpectedly.
-        """
-        protected: set[str] = set()
-        entries: list[dict[str, Any]] = []
-        if not incomplete:
-            async with db.cursor(name="local_catalog_references") as cursor:
-                await cursor.execute("SELECT collection, content->'assets' FROM pgstac.items")
-                async for collection, assets in cursor:
-                    try:
-                        protected.update(catalog_copy_keys(self.store.mount, collection, assets))
-                    except ValueError:
-                        incomplete = True
-                        break
-
-        # Cancel pending local removals if a version returned or its absence is uncertain.
-        # Bind only the small set of outstanding tickets, never the full Catalog.
-        rows = await db.execute("SELECT version, source FROM eolab_local.retired")
-        for key, source in await rows.fetchall():
-            if source is None and (key in protected or incomplete):
-                await db.execute(
-                    """WITH stale AS (
-                        DELETE FROM eolab_local.retired WHERE version = %s RETURNING review_id, version
-                    ) INSERT INTO eolab_local.cleanup_history (review_id, action, version)
-                      SELECT review_id, %s, version FROM stale""",
-                    (key, "scan_incomplete" if incomplete else "cancelled"),
-                )
-            protected.add(key)
-        if not incomplete:
-            entries = await asyncio.to_thread(
-                unreferenced_copies, self.store.root, state["owner_id"], protected
-            )
-        same = (
-            state["scope"] == self._scope and state["orphan_review_id"] is not None
-            and entries == state["orphans"]
-        )
-        token = state["orphan_review_id"] if same else uuid4()
-        since = state["orphan_since"] if same else state["checked"]
-        approved = same and enabled and state["orphan_approved"]
-        reason = None
-        if incomplete:
-            reason = "Couldn’t check all Catalog references. Review scan errors and scan again."
-        elif entries and not enabled:
-            reason = "Report only. Enable cleanup before approving unreferenced copies."
-        elif entries and not approved:
-            reason = "Unreferenced copies require separate approval."
-        elif entries and state["checked"] - since < _GRACE:
-            reason = "Scan folders again at least 24 hours after the first matching scan."
-        elif entries:
-            try:
-                if await self.publications({entry["version"] for entry in entries}):
-                    reason = "GeoServer still uses a copy. Check published layers and scan again."
-            except Exception:
-                reason = "Couldn’t verify published layers. Check GeoServer and scan again."
-            if reason is None:
-                if await asyncio.to_thread(
-                    unreferenced_copies, self.store.root, state["owner_id"], protected
-                ) != entries:
-                    raise OSError("The proposed copies changed. Scan folders again.")
-                async with db.cursor() as cursor:
-                    await cursor.executemany(
-                        """INSERT INTO eolab_local.retired (version, review_id, scope, receipt)
-                           VALUES (%s, %s, %s, %s)""",
-                        [(e["version"], token, self._scope, e["receipt"]) for e in entries],
-                    )
-                entries, approved = [], False
-        await db.execute(
-            """UPDATE eolab_local.cleanup SET orphans = %s, orphan_review_id = %s,
-               orphan_since = %s, orphan_approved = %s, orphan_reason = %s,
-               orphan_files = %s, orphan_bytes = %s""",
-            (Jsonb(entries), token if entries else None, since if entries else None,
-             approved, reason, sum(e["files"] for e in entries), sum(e["bytes"] for e in entries)),
-        )
-
     async def commit(self, plan: RemovalPlan) -> tuple[ItemKey, ...]:
         """Record a successful scan and atomically queue approved retirements.
 
@@ -369,7 +273,6 @@ class CleanupReview:
                 except Exception:
                     reason = "Couldn’t verify published layers. Check GeoServer and scan again."
 
-            await self._review_orphans(db, state, plan.incomplete, enabled)
             if retired and copies and await self._inventory(db, plan, state["owner_id"]) != entries:
                 raise OSError("The proposed copies changed. Scan folders again.")
             if await asyncio.to_thread(
@@ -382,11 +285,11 @@ class CleanupReview:
             await db.execute(
                 """WITH stale AS (
                        DELETE FROM eolab_local.retired r
-                       WHERE r.scope <> %s OR (r.source IS NOT NULL AND EXISTS (
+                       WHERE r.scope <> %s OR EXISTS (
                            SELECT FROM eolab_local.transfers t JOIN pgstac.items i
                              ON i.collection = t.collection AND i.id = t.item_id
                            WHERE t.version = r.version AND i.content->'assets' ? t.asset_key
-                       )) RETURNING review_id, version, scope
+                       ) RETURNING review_id, version, scope
                    ) INSERT INTO eolab_local.cleanup_history (review_id, action, version)
                    SELECT review_id, CASE WHEN scope <> %s THEN 'scope_changed'
                                           ELSE 'cancelled' END, version FROM stale""",

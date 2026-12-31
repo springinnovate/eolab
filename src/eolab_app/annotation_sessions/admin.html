@@ -103,6 +103,32 @@
         <tr><th scope="row">Skipped <small>Excluded from sync totals</small></th><td id="skipped-files"></td><td id="skipped-bytes"></td></tr>
       </tbody>
     </table>
+    <section id="orphans" class="storage-summary" aria-labelledby="orphan-title" hidden>
+      <div class="storage-heading">
+        <h2 id="orphan-title">Orphaned copies</h2>
+        <small id="orphan-checked"></small>
+        <button id="check-orphans" type="button">List orphaned copies</button>
+      </div>
+      <div class="orphan-body">
+        <p>Find local copies with no matching item in this site’s saved Catalog. This check never contacts the NAS or removes files.</p>
+        <p id="orphan-message" role="status"></p>
+        <p id="orphan-warning" class="warning"></p>
+        <p id="orphan-totals" role="status"></p>
+        <small id="orphan-help" hidden>File sizes include shared data. Files shared only among these copies count once in the total. Verify the NAS originals before deciding what to keep.</small>
+        <table id="orphan-table" aria-label="Local copies without Catalog items" hidden>
+          <thead><tr>
+            <th scope="col">Example file and version</th><th scope="col">Files</th>
+            <th scope="col">File size</th><th scope="col">Unique to copy</th>
+          </tr></thead>
+          <tbody id="orphan-rows"></tbody>
+        </table>
+        <div id="orphan-paging" class="actions" hidden>
+          <button id="orphan-prev" type="button">Previous</button>
+          <span id="orphan-range" role="status"></span>
+          <button id="orphan-next" type="button">Next</button>
+        </div>
+      </div>
+    </section>
     <section id="cleanup" class="storage-summary" aria-labelledby="cleanup-title" hidden>
       <div class="storage-heading">
         <h2 id="cleanup-title">Catalog cleanup</h2>
@@ -115,8 +141,6 @@
         </div>
         <p id="cleanup-reason"></p>
         <small id="cleanup-since"></small>
-        <p id="orphan-count" hidden></p>
-        <small id="orphan-reason" hidden></small>
         <div class="actions">
           <button type="button" id="review-cleanup" aria-controls="cleanup-report" aria-expanded="false">Review cleanup</button>
           <button type="button" id="pause-cleanup" hidden>Pause cleanup</button>
@@ -125,9 +149,8 @@
         <div id="cleanup-report" hidden>
           <h3>Proposed removals</h3>
           <p>Automatic cleanup removes Catalog items after two matching scans at least 24 hours apart. Removing more than 10% of the Catalog requires separate approval. Files on the NAS stay in place.</p>
-          <p id="orphan-help" hidden>These local copies have no matching Catalog item. Their original NAS paths are unknown. Removing them requires separate approval and two matching scans at least 24 hours apart. Files shared with other copies stay on disk.</p>
-          <table id="cleanup-items" aria-label="Proposed removals">
-            <thead><tr><th scope="col">Catalog item or local copy</th><th scope="col">Local path or version ID</th></tr></thead>
+          <table id="cleanup-items" aria-label="Proposed Catalog removals">
+            <thead><tr><th scope="col">Catalog item</th><th scope="col">Local file or dataset path</th></tr></thead>
             <tbody id="cleanup-rows"></tbody>
           </table>
           <div class="actions" id="cleanup-paging">
@@ -139,7 +162,6 @@
             <button type="button" id="enable-cleanup" class="primary">Enable automatic cleanup</button>
             <button type="button" id="approve-cleanup" class="danger" hidden></button>
             <span id="cleanup-approval"></span>
-            <button type="button" id="approve-orphans" class="danger" hidden></button>
           </div>
         </div>
         <details id="cleanup-history" hidden>

@@ -249,13 +249,13 @@ For temporal data, refresh the Catalog after updating observations on the NAS. T
 
 Repeated reads of a dataset share one copy and update its last use. The worker finishes the current dataset first, then favors recent requests. After three priority transfers it takes the oldest eligible request. Repeated requests keep the existing retry delay.
 
+**Find orphaned copies.** In **Administration → Local storage**, choose **List orphaned copies** to compare this site's local copies with its saved Catalog. The check works with the NAS offline and never removes files or schedules cleanup. A missing transfer record or an unreachable NAS alone cannot make a copy an orphan. Copies already queued for Catalog cleanup are excluded.
+
+Expand a copy to see and copy its path relative to `EOLAB_LOCAL_DATA_PATH`. An example filename can help identify a dataset. A standalone GeoTIFF has only a version ID. File sizes include shared data. **Unique to copy** estimates how many bytes belong to that copy alone. The list total counts data shared only among listed copies once. Verify the originals and any other sites using the storage before taking action. After restoring the NAS, run **Scan folders** and choose **Check again** to update the list.
+
 **Review missing files before cleanup.** With local storage enabled, **Scan folders** starts in **Report only** mode. It keeps missing or replaced Catalog items and their files. In **Local storage → Catalog cleanup**, choose **Review cleanup** to see the proposed Catalog removals, local file or dataset paths, estimated recoverable space and last successful source check. Upgrade every deployment sharing the directory and let each worker finish registering its copies before enabling cleanup.
 
 Choose **Enable automatic cleanup** to allow removals after two successful scans of the same source and folders find the same set at least 24 hours apart. For more than 10% of the scanned Catalog, review the full report, approve the removals separately and scan again. A changed proposal needs a fresh review. If the mount or scan folders change, cleanup returns to report only. **Pause cleanup** stops further removals. Check **Recent cleanup activity** for results.
-
-**Review local copies without Catalog items.** A full **Scan folders** checks for verified copies that no current Catalog asset references. In **Local storage → Catalog cleanup**, choose **Review cleanup** to see their version IDs, file counts and estimated recoverable space. Shared files can leave many copies with zero recoverable bytes. Copies in use or claimed by another site are excluded.
-
-Removing these copies requires enabled cleanup, separate approval of the listed local copies and two matching scans at least 24 hours apart. Check that the Catalog is complete before approving. The original NAS paths are unknown, so EOLab cannot confirm that these versions can be restored. Removal affects only the listed local copies. A resync does not authorize cleanup.
 
 Cleanup leaves the NAS untouched. It waits for active reads and GeoServer publications and keeps copies claimed by other deployments. Only files recorded by the copier at publication are eligible. Older copies without an ownership record stay on disk.
 

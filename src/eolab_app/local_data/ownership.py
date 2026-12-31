@@ -152,9 +152,55 @@ def _copy_claims(directory: Path) -> set[str]:
     return claims
 
 
+def _exclusive_bytes(
+    root: Path, key: str, members: list[list[Any]], shared_links: dict[str, tuple[int, int]] | None
+) -> int:
+    """Measure the verified file contents held by this publication alone.
+
+    Args:
+        root: Managed local volume.
+        key: Version that must contain every recorded member.
+        members: Private file records from the worker's receipt.
+        shared_links: Optional output for objects with other publication links.
+            Use it only after this call succeeds.
+
+    Returns:
+        Payload bytes without another publication or external hard link.
+
+    Raises:
+        OSError: A local file is unavailable, unsafe or has changed identity.
+        TypeError: A member has an invalid field type.
+        ValueError: A member is malformed.
+    """
+    size = 0
+    for name, device, inode, length, shared in members:
+        path = _member(root, key, name)
+        status = path.lstat()
+        if (
+            not stat.S_ISREG(status.st_mode)
+            or (status.st_dev, status.st_ino, status.st_size) != (device, inode, length)
+            or (shared and not _KEY.fullmatch(shared))
+        ):
+            raise OSError("Local file does not match its receipt")
+        if status.st_nlink == 1:
+            # A previous removal may have unlinked the object before
+            # losing write access to the remaining publication.
+            size += length
+        elif shared:
+            obj = root / "objects" / shared[:2] / shared
+            if obj.resolve() != obj or not obj.samefile(path):
+                continue
+            if status.st_nlink == 2:
+                size += length
+            elif shared_links is not None:
+                # One link is the worker's object. Any other link
+                # outside the plan, including staging, keeps it alive.
+                shared_links[shared] = (status.st_nlink - 1, length)
+    return size
+
+
 def describe_copy(
-    root: Path, key: str, owner: UUID, *,
-    shared_links: dict[str, tuple[int, int]] | None = None, require_sole_owner: bool = False,
+    root: Path, key: str, owner: UUID, *, shared_links: dict[str, tuple[int, int]] | None = None
 ) -> tuple[str, int, int]:
     """Estimate recoverable space without counting other deployments' files.
 
@@ -164,8 +210,6 @@ def describe_copy(
         owner: Deployment requesting review.
         shared_links: For a group eviction, collect each verified object's
             publication link count and size. Ignore these if the receipt is invalid.
-        require_sole_owner: Exclude copies claimed by another deployment from
-            proposals for copies without Catalog items.
 
     Returns:
         Receipt digest, member count and reclaimable bytes. An empty digest
@@ -174,75 +218,49 @@ def describe_copy(
     directory = receipt_directory(root, key)
     try:
         data = _receipt(directory)
-        claims = _copy_claims(directory)
-        if owner.hex not in claims or (require_sole_owner and len(claims) > 1):
-            return "", 0, 0
         members = json.loads(data)
-        if not isinstance(members, list) or not members:
+        names = {entry.name for entry in directory.iterdir()}
+        if owner.hex not in names:
             return "", 0, 0
         size = 0
-        if len(claims) == 1:
-            seen = set()
-            for name, device, inode, length, shared in members:
-                path = _member(root, key, name)
-                if path in seen:
-                    return "", 0, 0
-                seen.add(path)
-                status = path.lstat()
-                if (
-                    not stat.S_ISREG(status.st_mode)
-                    or (status.st_dev, status.st_ino, status.st_size) != (device, inode, length)
-                    or (shared and not _KEY.fullmatch(shared))
-                ):
-                    return "", 0, 0
-                if status.st_nlink == 1:
-                    # A previous removal may have unlinked the object before
-                    # losing write access to the remaining publication.
-                    size += length
-                elif shared:
-                    obj = root / "objects" / shared[:2] / shared
-                    if obj.resolve() != obj or not obj.samefile(path):
-                        continue
-                    if status.st_nlink == 2:
-                        size += length
-                    elif shared_links is not None:
-                        # One link is the worker's object. Any other link
-                        # outside the plan, including staging, keeps it alive.
-                        shared_links[shared] = (status.st_nlink - 1, length)
+        if names == {"files.json", owner.hex}:
+            size = _exclusive_bytes(root, key, members, shared_links)
         return hashlib.sha256(data).hexdigest(), len(members), size
     except (OSError, RuntimeError, TypeError, ValueError):
         return "", 0, 0
 
 
-def unreferenced_copies(
-    root: Path, owner: UUID, protected: set[str]
-) -> list[dict[str, Any]]:
-    """Inventory this site's verified receipts outside the Catalog and retirement queue.
+def orphaned_copies(root: Path, owner: UUID, protected: set[str]) -> dict[str, Any]:
+    """List this site's managed copies without a current Catalog reference.
 
-    A shared object contributes bytes once, only if every publication link
-    belongs to the proposal. A staging file, reader or another site's claim
-    can therefore leave a large proposal with no recoverable data.
+    Readers and peer deployments can still use these copies. This inventory
+    needs no exclusive locks and never changes a claim or schedules cleanup.
 
     Args:
-        root: Dedicated local volume, readable by the scanner.
-        owner: Persistent database identity for this site.
-        protected: Versions referenced by Catalog assets or existing tickets.
+        root: Dedicated local volume.
+        owner: Deployment whose Catalog was checked.
+        protected: Versions in that Catalog or already awaiting ordinary cleanup.
 
     Returns:
-        Stable version-ordered entries with a private receipt digest, file
-        count and contribution to the proposal's total recoverable bytes.
+        Local version summaries, the number of unverifiable records, and the
+        bytes held exclusively by the whole list. Files linked across several
+        listed copies can contribute to the total without belonging to one alone.
 
     Raises:
-        OSError: The receipt tree cannot be inventoried safely.
+        OSError: The local volume or receipt tree cannot be read safely.
     """
     receipts = root / ".eolab-copies"
+    if not root.is_dir() or root.resolve(strict=True) != root:
+        raise OSError("Invalid local storage directory")
     try:
         mode = receipts.lstat().st_mode
     except FileNotFoundError:
-        return []
-    if not stat.S_ISDIR(mode) or receipts.resolve(strict=True) != receipts:
+        return {"copies": [], "unverified": 0, "exclusive_bytes": 0}
+    if not stat.S_ISDIR(mode):
         raise OSError("Invalid local receipt directory")
-    entries = []
+
+    copies = []
+    unverified = total = 0
     remaining: dict[str, int] = {}
     for shard in sorted(receipts.iterdir()):
         if not re.fullmatch("[0-9a-f]{2}", shard.name) or not stat.S_ISDIR(shard.lstat().st_mode):
@@ -254,25 +272,36 @@ def unreferenced_copies(
             try:
                 if not stat.S_ISDIR(directory.lstat().st_mode):
                     continue
-                # Probe for active readers without holding them off while
-                # inspecting a large archive. The worker locks again at release.
-                with lock_copy(root, key) as copy:
-                    if copy is None:
-                        continue
-            except (BlockingIOError, FileNotFoundError):
+                claims = _copy_claims(directory)
+                if owner.hex not in claims:
+                    continue
+                other_site = len(claims) > 1
+                members = json.loads(_receipt(directory))
+                if not isinstance(members, list) or not members:
+                    raise ValueError("Invalid local receipt")
+                links: dict[str, tuple[int, int]] = {}
+                size = _exclusive_bytes(root, key, members, links)
+                if len({Path(member[0]) for member in members}) != len(members):
+                    raise ValueError("Duplicate local file")
+                first = Path(members[0][0])
+                standalone = first.parts[0] == "geotiffs"
+                copies.append({
+                    "version": key, "files": len(members), "other_site": other_site,
+                    "location": first.as_posix() if standalone else f"datasets/{key[:2]}/{key}",
+                    "example": None if standalone else first.name,
+                    "size_bytes": sum(member[3] for member in members),
+                    "exclusive_bytes": 0 if other_site else size,
+                })
+            except (OSError, RuntimeError, TypeError, ValueError):
+                unverified += 1
                 continue
-            links: dict[str, tuple[int, int]] = {}
-            digest, count, size = describe_copy(
-                root, key, owner, shared_links=links, require_sole_owner=True
-            )
-            if not digest:
-                continue
-            for shared, (publications, length) in links.items():
-                remaining[shared] = remaining.get(shared, publications) - 1
-                if remaining[shared] == 0:
-                    size += length
-            entries.append({"version": key, "receipt": digest, "files": count, "bytes": size})
-    return entries
+            if not other_site:
+                total += size
+                for shared, (publications, length) in links.items():
+                    remaining[shared] = remaining.get(shared, publications) - 1
+                    if remaining[shared] == 0:
+                        total += length
+    return {"copies": copies, "unverified": unverified, "exclusive_bytes": total}
 
 
 def _member(root: Path, key: str, name: str) -> Path:
@@ -367,15 +396,13 @@ class LockedCopy:
         root, key = self.root, self.key
         directory = receipt_directory(root, key)
         marker = directory / owner.hex
-        claims = _copy_claims(directory)
-        if owner.hex not in claims:
-            if not claims:
-                raise OSError("Missing local storage claim")
+        names = {entry.name for entry in directory.iterdir()}
+        if owner.hex not in names:
             return None
         data = _receipt(directory)
         if hashlib.sha256(data).hexdigest() != receipt:
             raise OSError("The reviewed copy changed")
-        if len(claims) > 1:
+        if names != {owner.hex, "files.json"}:
             marker.unlink()
             return None
         targets = []
