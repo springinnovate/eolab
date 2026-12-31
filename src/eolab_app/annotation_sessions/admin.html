@@ -115,6 +115,8 @@
         </div>
         <p id="cleanup-reason"></p>
         <small id="cleanup-since"></small>
+        <p id="orphan-count" hidden></p>
+        <small id="orphan-reason" hidden></small>
         <div class="actions">
           <button type="button" id="review-cleanup" aria-controls="cleanup-report" aria-expanded="false">Review cleanup</button>
           <button type="button" id="pause-cleanup" hidden>Pause cleanup</button>
@@ -123,8 +125,9 @@
         <div id="cleanup-report" hidden>
           <h3>Proposed removals</h3>
           <p>Automatic cleanup removes Catalog items after two matching scans at least 24 hours apart. Removing more than 10% of the Catalog requires separate approval. Files on the NAS stay in place.</p>
-          <table id="cleanup-items" aria-label="Proposed Catalog removals">
-            <thead><tr><th scope="col">Catalog item</th><th scope="col">Local file or dataset path</th></tr></thead>
+          <p id="orphan-help" hidden>These local copies have no matching Catalog item. Their original NAS paths are unknown. Removing them requires separate approval and two matching scans at least 24 hours apart. Files shared with other copies stay on disk.</p>
+          <table id="cleanup-items" aria-label="Proposed removals">
+            <thead><tr><th scope="col">Catalog item or local copy</th><th scope="col">Local path or version ID</th></tr></thead>
             <tbody id="cleanup-rows"></tbody>
           </table>
           <div class="actions" id="cleanup-paging">
@@ -136,6 +139,7 @@
             <button type="button" id="enable-cleanup" class="primary">Enable automatic cleanup</button>
             <button type="button" id="approve-cleanup" class="danger" hidden></button>
             <span id="cleanup-approval"></span>
+            <button type="button" id="approve-orphans" class="danger" hidden></button>
           </div>
         </div>
         <details id="cleanup-history" hidden>

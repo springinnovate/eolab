@@ -266,6 +266,7 @@ class ScanManager:
                     raise OSError(self._status.reconciliation.error)
             await self._invalidate_search_count_cache()
             if self.removal_plan:
+                self.removal_plan.incomplete = self._status.failed > 0
                 retired = await self.removal_plan.commit(self.removal_plan)
                 self._status.reconciliation.removed = len(retired)
                 if retired and self.items_updated:

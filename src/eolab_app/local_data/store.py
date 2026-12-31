@@ -57,6 +57,34 @@ def catalog_version(mount: Path, asset: object) -> LocalGeoTiff | LocalDataset |
     return None
 
 
+def catalog_copy_keys(mount: Path, collection: str, assets: dict[str, Any]) -> set[str]:
+    """Find every local version a Catalog item can use, even without a queue row.
+
+    Args:
+        mount: Authoritative NAS root.
+        collection: Catalog collection identifying standalone GeoTIFFs.
+        assets: Private assets from the current Catalog item.
+
+    Returns:
+        Version keys of the admitted assets, including shared dataset aliases.
+
+    Raises:
+        ValueError: An unreadable item could conceal a live reference.
+    """
+    if not isinstance(assets, dict) or (collection == _COLLECTION and "data" not in assets):
+        raise ValueError("Incomplete Catalog item")
+    keys = set()
+    for name, asset in assets.items():
+        if not isinstance(asset, dict):
+            raise ValueError("Incomplete Catalog asset")
+        version = catalog_version(mount, asset)
+        if version is not None:
+            keys.add(version.key)
+        elif COPY_KEY in asset or (collection == _COLLECTION and name == "data"):
+            raise ValueError("Incomplete local copy identity")
+    return keys
+
+
 def complete_copy(version: LocalGeoTiff | LocalDataset, root: Path) -> CopyTotals | None:
     """Check the published set during background repair and peer reuse.
 
@@ -282,22 +310,30 @@ class MirrorStore:
         """Return a bounded page of the current administrator review.
 
         Args:
-            offset: Zero-based position in the ordered proposed retirements.
+            offset: Zero-based position across Catalog items followed by unreferenced copies.
 
         Returns:
-            Report identity and Catalog items with managed relative paths only.
-            Original NAS locations, database identities and receipts stay private.
+            Up to 50 entries with separate review IDs for Catalog items and
+            unreferenced copies. NAS paths, claims and receipts stay private.
         """
         with psycopg.connect(self.conninfo) as db:
-            token, entries = db.execute(
-                """SELECT review_id, ARRAY(
-                       SELECT candidates->n FROM generate_series(%s::int, %s::int) AS n
-                       WHERE n < jsonb_array_length(candidates))
+            token, entries, orphan_token, orphans = db.execute(
+                """WITH page AS (SELECT n FROM generate_series(%s::int, %s::int) AS n)
+                   SELECT review_id, ARRAY(
+                       SELECT candidates->n FROM page WHERE n < jsonb_array_length(candidates)
+                       ORDER BY n),
+                       orphan_review_id, ARRAY(
+                       SELECT orphans->(n - jsonb_array_length(candidates)) FROM page
+                       WHERE n >= jsonb_array_length(candidates)
+                         AND n < jsonb_array_length(candidates) + jsonb_array_length(orphans)
+                       ORDER BY n)
                    FROM eolab_local.cleanup WHERE scanning IS NULL""",
                 (offset, offset + 49),
-            ).fetchone() or (None, [])
+            ).fetchone() or (None, [], None, [])
         return {
             "review_id": token,
+            "orphan_review_id": orphan_token,
+            "orphans": [{"version": row["version"], "files": row["files"]} for row in orphans],
             "items": [
                 {"collection": row["collection"], "item": row["item"],
                  "missing": row["missing"],
@@ -307,7 +343,7 @@ class MirrorStore:
         }
 
     def decide_cleanup(self, action: str, review_id: UUID | None) -> bool:
-        """Change the cleanup policy or approve a single current removal set.
+        """Change cleanup mode or approve one Catalog or local-only removal set.
 
         Args:
             action: Validated administrator action.
@@ -318,21 +354,38 @@ class MirrorStore:
             are audited and never delete files from this request.
         """
         with psycopg.connect(self.conninfo) as db:
-            token, scanning, count, total, enabled = db.execute(
+            token, scanning, count, total, enabled, orphan_token, orphan_count = db.execute(
                 """SELECT review_id, scanning, jsonb_array_length(candidates),
-                   total, enabled FROM eolab_local.cleanup FOR UPDATE"""
+                   total, enabled, orphan_review_id, jsonb_array_length(orphans)
+                   FROM eolab_local.cleanup FOR UPDATE"""
             ).fetchone()
+            if action == "approve_orphans":
+                if not enabled or scanning or not orphan_token or orphan_token != review_id:
+                    return False
+                db.execute(
+                    """UPDATE eolab_local.cleanup SET orphan_approved = true,
+                       orphan_reason = 'Scan folders again to verify unreferenced copies.'"""
+                )
+                db.execute(
+                    """INSERT INTO eolab_local.cleanup_history (review_id, action, items)
+                       VALUES (%s, %s, %s)""", (orphan_token, action, orphan_count),
+                )
+                return True
             if action != "pause" and (
                 scanning or not token or token != review_id
                 or (action == "approve" and (not enabled or count * 10 <= total))
             ):
                 return False
             db.execute(
-                """UPDATE eolab_local.cleanup SET enabled = %s, approved = %s,
-                   reason = %s""",
-                (action != "pause", action == "approve",
-                 "Report only. No Catalog items or local copies will be removed."
-                 if action == "pause" else "Scan folders again to verify the proposed removals."),
+                """UPDATE eolab_local.cleanup SET enabled = %(enabled)s, approved = %(approved)s,
+                   orphan_approved = orphan_approved AND %(enabled)s,
+                   orphan_reason = CASE WHEN orphan_review_id IS NULL OR enabled = %(enabled)s
+                                        THEN orphan_reason ELSE NULL END, reason = %(reason)s""",
+                {
+                    "enabled": action != "pause", "approved": action == "approve",
+                    "reason": "Report only. No Catalog items or local copies will be removed."
+                    if action == "pause" else "Scan folders again to verify the proposed removals.",
+                },
             )
             db.execute(
                 """INSERT INTO eolab_local.cleanup_history (review_id, action, items)
@@ -346,7 +399,8 @@ class MirrorStore:
         Returns:
             Counts and sizes by state including transfers waiting for space,
             latest healthy scan, resync request, up to 20 failures and local
-            disk capacity and reserve in bytes if accessible.
+            disk capacity and reserve in bytes if accessible. Cleanup includes
+            separate review totals for copies without Catalog references.
 
         Raises:
             psycopg.Error: If queue or Catalog progress cannot be read.
@@ -360,6 +414,8 @@ class MirrorStore:
                     """SELECT enabled, approved, scanning IS NOT NULL AS scanning,
                        review_id, checked_at, total, first_missing, reason,
                        jsonb_array_length(candidates) AS items, files, size_bytes,
+                       orphan_review_id, orphan_since, orphan_approved, orphan_reason,
+                       jsonb_array_length(orphans) AS orphan_count, orphan_files, orphan_bytes,
                        (SELECT count(*) FROM eolab_local.retired) AS queued,
                        (SELECT min(blocked) FROM eolab_local.retired) AS blocked
                        FROM eolab_local.cleanup"""

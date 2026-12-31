@@ -552,6 +552,7 @@ test("cleanup reviews relative paths, binds decisions to the scan and drops stal
     const cleanup = {
         enabled: false, review_id: "first", approved: false, scanning: false, checked_at: date,
         first_missing: date, items: 51, total: 100, files: 50, size_bytes: 3250000,
+        orphan_count: 0, orphan_files: 0, orphan_bytes: 0, orphan_review_id: null, orphan_approved: false,
         queued: 0, reason: "Report only.", blocked: null, history: [],
     };
     let available = true;
@@ -559,7 +560,8 @@ test("cleanup reviews relative paths, binds decisions to the scan and drops stal
         if (url === storage) return available ? Response.json({...empty, cleanup}) : new Response(null, {status: 503});
         if (url.startsWith(route + "?")) {
             const item = {collection: "rain", item: "<rain>", paths: ["datasets/ab/rain.tif"], missing: true};
-            return Response.json({review_id: cleanup.review_id,
+            return Response.json({review_id: cleanup.review_id, orphan_review_id: cleanup.orphan_review_id,
+                orphans: [],
                 items: url.endsWith("=0") ? Array(50).fill(item) : [{...item, paths: []}]});
         }
         if (url === route) {
@@ -614,6 +616,47 @@ test("cleanup reviews relative paths, binds decisions to the scan and drops stal
     get("refresh").click();
     await setImmediate();
     assert.equal(get("cleanup").hidden, true);
+});
+
+test("unreferenced copies use a separate approval and show shared files without double counting", async () => {
+    const cleanup = {
+        enabled: true, review_id: "catalog", approved: false, scanning: false, checked_at: date,
+        first_missing: null, items: 0, total: 1300, files: 0, size_bytes: 0, queued: 0, history: [],
+        orphan_count: 14, orphan_files: 128153, orphan_bytes: 0, orphan_review_id: "copies",
+        orphan_since: date, orphan_approved: false, orphan_reason: "Separate approval required.",
+    };
+    const {get, calls} = await page("/admin-eolab#storage", (url, options) => {
+        if (url === storage) return Response.json({...empty, cleanup});
+        if (url.startsWith(storage + "/cleanup?")) return Response.json({
+            review_id: cleanup.review_id, orphan_review_id: cleanup.orphan_review_id, items: [],
+            orphans: Array(14).fill({version: "a".repeat(64), files: 5}),
+        });
+        if (options.method === "POST") {
+            cleanup.orphan_approved = true;
+            return new Response(null, {status: 204});
+        }
+        throw new Error(url);
+    });
+    assert.match(get("orphan-count").textContent, /14 local copies/);
+    assert.match(get("orphan-count").textContent, /128,153 files .*0 B recoverable/);
+    get("review-cleanup").click();
+    await setImmediate();
+    assert.equal(get("cleanup-rows").children.length, 14);
+    assert.equal(get("cleanup-items").hidden, false);
+    assert.equal(get("approve-cleanup").hidden, true);
+    assert.equal(get("approve-orphans").hidden, false);
+    cleanup.orphan_review_id = "changed";
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("cleanup-report").hidden, true);
+    get("review-cleanup").click();
+    await setImmediate();
+    get("approve-orphans").click();
+    await setImmediate();
+    const post = calls.find(call => call.method === "POST");
+    assert.deepEqual(JSON.parse(post.body), {action: "approve_orphans", review_id: "changed"});
+    assert.equal(post.headers["X-EOLab-Admin"], "1");
+    assert.equal(get("cleanup-report").hidden, true);
 });
 
 test("a stale map confirmation preserves the server error until the administrator can refresh", async () => {

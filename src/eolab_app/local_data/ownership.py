@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from eolab_app.local_data.datasets import CopyTotals, require_directory
@@ -149,13 +150,19 @@ def describe_copy(
     try:
         data = _receipt(directory)
         members = json.loads(data)
+        if not isinstance(members, list) or not members:
+            return "", 0, 0
         names = {entry.name for entry in directory.iterdir()}
         if owner.hex not in names:
             return "", 0, 0
         size = 0
         if names == {"files.json", owner.hex}:
+            seen = set()
             for name, device, inode, length, shared in members:
                 path = _member(root, key, name)
+                if path in seen:
+                    return "", 0, 0
+                seen.add(path)
                 status = path.lstat()
                 if (
                     not stat.S_ISREG(status.st_mode)
@@ -180,6 +187,69 @@ def describe_copy(
         return hashlib.sha256(data).hexdigest(), len(members), size
     except (OSError, RuntimeError, TypeError, ValueError):
         return "", 0, 0
+
+
+def unreferenced_copies(
+    root: Path, owner: UUID, protected: set[str]
+) -> list[dict[str, Any]]:
+    """Inventory this site's verified receipts outside the Catalog and retirement queue.
+
+    A shared object contributes bytes once, only if every publication link
+    belongs to the proposal. A staging file, reader or another site's claim
+    can therefore leave a large proposal with no recoverable data.
+
+    Args:
+        root: Dedicated local volume, readable by the scanner.
+        owner: Persistent database identity for this site.
+        protected: Versions referenced by Catalog assets or existing tickets.
+
+    Returns:
+        Stable version-ordered entries with a private receipt digest, file
+        count and contribution to the proposal's total recoverable bytes.
+
+    Raises:
+        OSError: The receipt tree cannot be inventoried safely.
+    """
+    receipts = root / ".eolab-copies"
+    try:
+        mode = receipts.lstat().st_mode
+    except FileNotFoundError:
+        return []
+    if not stat.S_ISDIR(mode) or receipts.resolve(strict=True) != receipts:
+        raise OSError("Invalid local receipt directory")
+    entries = []
+    remaining: dict[str, int] = {}
+    for shard in sorted(receipts.iterdir()):
+        if not re.fullmatch("[0-9a-f]{2}", shard.name) or not stat.S_ISDIR(shard.lstat().st_mode):
+            continue
+        for directory in sorted(shard.iterdir()):
+            key = directory.name
+            if key in protected or not _KEY.fullmatch(key) or key[:2] != shard.name:
+                continue
+            try:
+                if not stat.S_ISDIR(directory.lstat().st_mode):
+                    continue
+                if {p.name for p in directory.iterdir()} != {"files.json", owner.hex}:
+                    continue
+                if not stat.S_ISREG((directory / owner.hex).lstat().st_mode):
+                    continue
+                # Probe for active readers without holding them off while
+                # inspecting a large archive. The worker locks again at release.
+                with lock_copy(root, key) as copy:
+                    if copy is None:
+                        continue
+            except (BlockingIOError, FileNotFoundError):
+                continue
+            links: dict[str, tuple[int, int]] = {}
+            digest, count, size = describe_copy(root, key, owner, shared_links=links)
+            if not digest:
+                continue
+            for shared, (publications, length) in links.items():
+                remaining[shared] = remaining.get(shared, publications) - 1
+                if remaining[shared] == 0:
+                    size += length
+            entries.append({"version": key, "receipt": digest, "files": count, "bytes": size})
+    return entries
 
 
 def _member(root: Path, key: str, name: str) -> Path:

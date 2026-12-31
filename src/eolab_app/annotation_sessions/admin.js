@@ -160,6 +160,7 @@ function start() {
     if (control('cleanup-report').hidden) reviewCleanup(0);
     else closeReview();
   });
+  control('approve-orphans').addEventListener('click', () => decideCleanup('approve_orphans'));
   control('cleanup-next').addEventListener('click', () => reviewCleanup(reviewOffset + 50));
   control('cleanup-prev').addEventListener('click', () => reviewCleanup(reviewOffset - 50));
   for (const action of ['enable', 'pause', 'approve']) {
@@ -515,7 +516,13 @@ function showTransfers(transfers, scan) {
   }
 }
 
-/** @typedef {{review_id:string, items:{collection:string, item:string, missing:boolean, paths:string[]}[]}} CleanupReport */
+/**
+ * @typedef {object} CleanupReport
+ * @property {string} review_id Catalog review for the displayed page.
+ * @property {string|null} orphan_review_id Separate review for unreferenced copies.
+ * @property {{collection:string, item:string, missing:boolean, paths:string[]}[]} items Catalog removals.
+ * @property {{version:string, files:number}[]} orphans Local versions with no Catalog item.
+ */
 /** @typedef {{recorded_at:string, action:string, files:number, size_bytes:number, items:number}} CleanupEvent */
 /**
  * @typedef {object} CleanupStatus
@@ -524,6 +531,13 @@ function showTransfers(transfers, scan) {
  * @property {boolean} approved Whether a bulk removal has explicit approval.
  * @property {string|null} review_id Identity of this exact proposal.
  * @property {number} items Catalog entries proposed for removal.
+ * @property {number} orphan_count Local copies with no matching Catalog item.
+ * @property {number} orphan_files File links in those copies.
+ * @property {number} orphan_bytes Data recoverable from the whole set.
+ * @property {string|null} orphan_review_id Identifies only the proposed local copies.
+ * @property {string|null} orphan_since First matching scan of these copies.
+ * @property {boolean} orphan_approved Whether the administrator approved this set.
+ * @property {string|null} orphan_reason Why these copies are still awaiting review or removal.
  * @property {number} total All scanner-owned items.
  * @property {number} files Managed files in the proposal.
  * @property {number} size_bytes Estimated reclaimable bytes.
@@ -548,6 +562,14 @@ function storageTime(instant) {
   return new Date(instant).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 }
 
+/** Count local versions separately from the Catalog items they once served.
+ * @param {number} count Number of versions without a Catalog reference.
+ * @returns {string} Localized count and noun for a review or decision.
+ */
+function localCopyCount(count) {
+  return count.toLocaleString() + (count === 1 ? ' local copy' : ' local copies');
+}
+
 /** Describe an audited decision or its outcome without exposing source locations.
  * @param {CleanupEvent} event Administrator or worker action.
  * @returns {HTMLElement} One activity list entry.
@@ -557,6 +579,7 @@ function cleanupEvent(event) {
     enable: 'Enabled automatic cleanup',
     pause: 'Paused cleanup',
     approve: 'Approved removal of ' + amount(event.items, 'Catalog item'),
+    approve_orphans: 'Approved removal of ' + localCopyCount(event.items) + ' without Catalog items',
     retired: 'Removed ' + amount(event.items, 'Catalog item'),
     shared: 'Kept a copy used by another site',
     scope_changed: 'Kept a copy because the source or scan folders changed',
@@ -582,7 +605,9 @@ function closeReview() {
  */
 function showCleanup(status) {
   if (!status || status.scanning || status.review_id !== cleanup?.review_id ||
-      status.enabled !== cleanup?.enabled || status.approved !== cleanup?.approved) {
+      status.enabled !== cleanup?.enabled || status.approved !== cleanup?.approved ||
+      status.orphan_review_id !== cleanup?.orphan_review_id ||
+      status.orphan_approved !== cleanup?.orphan_approved) {
     if (cleanup && !control('cleanup-report').hidden) {
       control('cleanup-message').textContent = 'The report changed. Review the latest scan.';
     }
@@ -600,6 +625,14 @@ function showCleanup(status) {
     ' · ' + storageSize(status.size_bytes) + ' recoverable';
   control('cleanup-since').textContent = status.first_missing
     ? 'First matching scan ' + storageTime(status.first_missing) : '';
+  const orphans = control('orphan-count');
+  orphans.hidden = !status.orphan_count;
+  orphans.textContent = localCopyCount(status.orphan_count) + ' without Catalog items · ' +
+    amount(status.orphan_files, 'file') + ' · ' + storageSize(status.orphan_bytes) + ' recoverable';
+  const note = control('orphan-reason');
+  note.textContent = [status.orphan_reason,
+    status.orphan_since && 'First matching scan ' + storageTime(status.orphan_since)].filter(Boolean).join(' ');
+  note.hidden = !note.textContent;
   const reason = status.reason || (!status.checked_at ? 'Run Scan folders to create the first report.' : '');
   control('cleanup-reason').textContent = [reason, status.queued && status.queued + (status.queued === 1 ? ' copy' : ' copies') +
     ' awaiting cleanup.', status.blocked].filter(Boolean).join(' ');
@@ -625,7 +658,8 @@ async function reviewCleanup(offset) {
     const page = await request(cleanupPath + '?offset=' + offset);
     if (!cleanup || cleanup.scanning || page.review_id !== snapshot.review_id ||
         page.review_id !== cleanup.review_id || cleanup.enabled !== snapshot.enabled ||
-        cleanup.approved !== snapshot.approved) {
+        cleanup.approved !== snapshot.approved || cleanup.orphan_approved !== snapshot.orphan_approved ||
+        page.orphan_review_id !== snapshot.orphan_review_id || page.orphan_review_id !== cleanup.orphan_review_id) {
       message.textContent = 'The report changed. Choose Refresh and review the latest scan.';
       return;
     }
@@ -639,21 +673,36 @@ async function reviewCleanup(offset) {
       for (const path of entry.paths) paths.append(element('code', path));
       row.append(item, paths);
       return row;
+    }), ...page.orphans.map(entry => {
+      const row = element('tr');
+      const copy = element('th', 'Local copy without a Catalog item');
+      copy.setAttribute('scope', 'row');
+      copy.append(element('small', amount(entry.files, 'file')));
+      const version = element('td');
+      version.append(element('code', entry.version));
+      row.append(copy, version);
+      return row;
     }));
-    const end = offset + page.items.length;
-    control('cleanup-items').hidden = !cleanup.items;
-    control('cleanup-paging').hidden = cleanup.items <= 50;
-    control('cleanup-range').textContent = (offset + 1) + '–' + end + ' of ' + cleanup.items;
+    const end = offset + page.items.length + page.orphans.length;
+    const total = cleanup.items + cleanup.orphan_count;
+    control('cleanup-items').hidden = !total;
+    control('cleanup-paging').hidden = total <= 50;
+    control('cleanup-range').textContent = (offset + 1) + '–' + end + ' of ' + total;
     control('cleanup-prev').disabled = !offset;
-    control('cleanup-next').disabled = end >= cleanup.items;
+    control('cleanup-next').disabled = end >= total;
+    control('orphan-help').hidden = !cleanup.orphan_count;
+    const approveCopies = control('approve-orphans');
+    approveCopies.hidden = !cleanup.enabled || !cleanup.orphan_review_id || cleanup.orphan_approved;
+    approveCopies.textContent = 'Approve removal of ' + localCopyCount(cleanup.orphan_count) +
+      ' without Catalog items';
     control('enable-cleanup').hidden = cleanup.enabled;
     const large = cleanup.items * 10 > cleanup.total;
     control('approve-cleanup').hidden = !cleanup.enabled || !large || cleanup.approved;
     control('approve-cleanup').textContent = 'Approve removal of ' + amount(cleanup.items, 'Catalog item');
-    control('cleanup-approval').textContent = cleanup.approved ? 'Approved for the next matching scan.'
-      : !cleanup.items ? 'No removals proposed.'
-      : large && !cleanup.enabled ? 'These removals will still need approval.'
-      : large ? 'Approval applies to the entire report.' : '';
+    control('cleanup-approval').textContent = cleanup.approved ? 'Catalog removals approved for the next matching scan.'
+      : !total ? 'No removals proposed.'
+      : large && !cleanup.enabled ? 'Catalog removals will still need approval.'
+      : large ? 'Approval covers all listed Catalog items.' : '';
     control('cleanup-report').hidden = false;
     control('review-cleanup').setAttribute('aria-expanded', 'true');
     control('review-cleanup').textContent = 'Close report';
@@ -666,7 +715,7 @@ async function reviewCleanup(offset) {
 }
 
 /** Submit an administrator decision and refresh the authoritative storage snapshot.
- * @param {'enable'|'approve'|'pause'} action Decision for the displayed report.
+ * @param {'enable'|'approve'|'approve_orphans'|'pause'} action Decision for the displayed report.
  * @returns {Promise<void>} Settles after refreshing or reporting a rejected decision.
  */
 async function decideCleanup(action) {
@@ -677,7 +726,8 @@ async function decideCleanup(action) {
   showCleanup(cleanup);
   message.textContent = 'Saving cleanup settings…';
   try {
-    await request(cleanupPath, 'POST', {action, review_id: cleanup.review_id});
+    const reviewId = action === 'approve_orphans' ? cleanup.orphan_review_id : cleanup.review_id;
+    await request(cleanupPath, 'POST', {action, review_id: reviewId});
     message.textContent = action === 'pause' ? 'Cleanup paused.' : 'Saved. Scan folders again to verify removals.';
   } catch (error) {
     message.textContent = error.message;

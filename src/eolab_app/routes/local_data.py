@@ -67,12 +67,12 @@ class CleanupDecision(BaseModel):
     """Approve a reviewed set or change local cleanup mode without accepting paths.
 
     Attributes:
-        action: Enable automatic cleanup, pause it or approve a bulk removal.
+        action: Change cleanup mode or approve a Catalog or local-only proposal.
         review_id: Opaque identifier of the reviewed scan, optional when pausing.
     """
 
     model_config = ConfigDict(extra="forbid")
-    action: Literal["enable", "pause", "approve"]
+    action: Literal["enable", "pause", "approve", "approve_orphans"]
     review_id: UUID | None = None
 
 
@@ -109,10 +109,10 @@ def create_local_data_router(store: MirrorStore, password: str) -> APIRouter:
 
         Args:
             response: Response carrying private cache directives.
-            offset: First Catalog item to include.
+            offset: First entry across Catalog items and unreferenced versions.
 
         Returns:
-            Current review ID and up to 50 items with relative local paths.
+            Separate proposal IDs and up to 50 items and unreferenced copies combined.
         """
         response.headers["Cache-Control"] = "private, no-store"
         return store.cleanup_report(offset)
