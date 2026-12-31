@@ -3,6 +3,15 @@ id: habitat-condition
 version: "1.0.0"
 title: Map ecosystem similarity to reference conditions
 description: Use the Ecosystem Condition model to learn expected responses from environmental predictors at reference sites. Map how closely observed responses match those expectations, producing a 0–1 similarity map on a 500 m grid.
+guidance: >-
+  Use Ecosystem condition to compare observed responses with expectations learned from
+  environmental predictors at Reference sites. Choose both sets of inputs and the Analysis
+  area. For references use polygons or a raster. In a Catalog raster every valid finite
+  nonzero value inside the area counts, including negative values. In an uploaded reference
+  mask only 1 counts. The optional Output mask limits scoring to cells equal to 1. On the
+  500 m grid, scores from 0 to 1 indicate increasing similarity to reference conditions.
+  Check predictor distance for places with unfamiliar conditions before interpreting a low
+  score.
 inputs:
   stack:
     type: habitat_stack

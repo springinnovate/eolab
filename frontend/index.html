@@ -1017,16 +1017,16 @@
                 <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
                 <span><strong>Find a place</strong><small>Search for a location by country, city or street address.</small></span>
               </button>
-              <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel">
+              <button id="task-inspect-point" data-map-tool="point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small id="point-tool-description">Click to read pixel values and find features at that location.</small></span>
               </button>
-              <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box">
+              <button id="task-inspect-histogram" data-map-tool="histogram-placement" class="task-row workspace-tool-action" type="button" data-task-mode="box">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><span class="sampler-label"><strong>Raster histogram</strong><span class="panel-open" id="histogram-open" hidden>Open</span></span><small>Sample a box, selected polygons or a polygon layer.</small></span>
               </button>
-              <button id="task-lasso-features" class="task-row workspace-tool-action" type="button" data-task-mode="lasso">
+              <button id="task-lasso-features" data-map-tool="lasso" class="task-row workspace-tool-action" type="button" data-task-mode="lasso">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#lasso-glyph"/></svg><span><strong>Lasso features</strong><small>Draw around features in one vector layer.</small></span>
               </button>
-              <button id="open-heat-map" class="task-row workspace-tool-action" type="button" aria-controls="heat-map-page" hidden>
+              <button id="open-heat-map" data-map-tool="heat-map" data-tool-input="raster" class="task-row workspace-tool-action" type="button" aria-controls="heat-map-page" hidden>
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Heat map</strong><small>See how many rasters meet their cutoffs at each location.</small></span>
               </button>
             </div>
@@ -1044,10 +1044,10 @@
           <section class="task-section" aria-labelledby="analysis-tasks-heading">
             <h3 id="analysis-tasks-heading">Analysis and runs</h3>
             <div class="task-list">
-              <button id="open-raster-series" class="task-row workspace-tool-action" type="button" aria-controls="raster-series">
+              <button id="open-raster-series" data-map-tool="raster-statistics" data-tool-input="raster-or-time" class="task-row workspace-tool-action" type="button" aria-controls="raster-series">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4h8m-7 5h1m4 0h1m-6 4h1m4 0h1"/></svg><span><span class="sampler-label"><strong>Raster statistics</strong><span class="panel-open" id="raster-series-open" hidden>Open</span></span><small>Compare pixel values or area statistics across rasters and dates.</small></span>
               </button>
-              <button id="open-vector-statistics" class="task-row workspace-tool-action" type="button" aria-controls="vector-statistics-page">
+              <button id="open-vector-statistics" data-map-tool="vector-statistics" data-tool-input="numeric-vector" class="task-row workspace-tool-action" type="button" aria-controls="vector-statistics-page">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Vector layer statistics</strong><small>Summarize a numeric field or analyze filtered features.</small></span>
               </button>
               <button id="open-models" class="task-row workspace-tool-action" type="button" aria-controls="models-panel">

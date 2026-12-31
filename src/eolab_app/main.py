@@ -185,6 +185,9 @@ from eolab_app.routes.stac_proxy import (
     create_stac_proxy_router,
 )
 from eolab_app.routes.system import create_system_router
+from eolab_app.routes.tools import create_tools_router
+from eolab_app.map_tools import MAP_TOOLS
+from eolab_app.tool_directory import ToolDirectory
 from eolab_app.routes.vectors import (
     create_uploaded_vector_router,
     create_vector_feature,
@@ -1168,11 +1171,16 @@ def create_app(
         CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows_session
     )
     application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
+    tool_directory = ToolDirectory(
+        partial(processing_service.list_models, include_guidance=True),
+        map_tools=MAP_TOOLS,
+    )
+    application.include_router(create_tools_router(tool_directory))
     ask_discovery = partial(
         AskDiscovery,
         client=catalog_client,
         catalog_url=app_global_configuration.catalog_internal_url,
-        list_models=processing_service.list_models,
+        directory=tool_directory,
         context_tokens=ask_settings.context_tokens,
         upload_policy=AskUploadPolicy(
             lifetime_days=UPLOAD_LIFETIME.days,
