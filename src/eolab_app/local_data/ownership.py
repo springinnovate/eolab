@@ -129,13 +129,17 @@ def _receipt(directory: Path) -> bytes:
     return path.read_bytes()
 
 
-def describe_copy(root: Path, key: str, owner: UUID) -> tuple[str, int, int]:
+def describe_copy(
+    root: Path, key: str, owner: UUID, *, shared_links: dict[str, tuple[int, int]] | None = None
+) -> tuple[str, int, int]:
     """Estimate recoverable space without counting other deployments' files.
 
     Args:
         root: Shared volume.
         key: Current version being reviewed.
         owner: Deployment requesting review.
+        shared_links: For a group eviction, collect each verified object's
+            publication link count and size. Ignore these if the receipt is invalid.
 
     Returns:
         Receipt digest, member count and reclaimable bytes. An empty digest
@@ -155,6 +159,16 @@ def describe_copy(root: Path, key: str, owner: UUID) -> tuple[str, int, int]:
                 status = path.lstat()
                 if (status.st_dev, status.st_ino, status.st_size) != (device, inode, length):
                     return "", 0, 0
+                if shared:
+                    if not _KEY.fullmatch(shared):
+                        return "", 0, 0
+                    obj = root / "objects" / shared[:2] / shared
+                    if obj.resolve() != obj or not obj.samefile(path):
+                        continue
+                    if status.st_nlink > 2 and shared_links is not None:
+                        # One link is the worker's object. Any other link
+                        # outside the plan, including staging, keeps it alive.
+                        shared_links[shared] = (status.st_nlink - 1, length)
                 if status.st_nlink == (2 if shared else 1):
                     size += length
         return hashlib.sha256(data).hexdigest(), len(members), size

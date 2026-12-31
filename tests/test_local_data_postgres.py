@@ -483,13 +483,15 @@ def test_access_during_publication_keeps_the_claim(
     assert "ready" in worker.store.status()["transfers"]
 
 
+@pytest.mark.parametrize("during_reuse", [False, True])
 def test_eviction_reclaims_shared_members_only_after_the_last_publication(
-    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path], during_reuse: bool
 ) -> None:
     """Retain ownership through staging and budget shared bytes exactly once.
 
     Args:
         mirror: Temporary Catalog, worker and two storage roots.
+        during_reuse: Evict the first publication while staging its successor.
     """
     worker, db, source = mirror
     store = worker.store
@@ -508,7 +510,7 @@ def test_eviction_reclaims_shared_members_only_after_the_last_publication(
         _commit(db, item)
         asyncio.run(store.items_written((("datasets", name),)))
         store.record_access((version.key,))
-        if name == "second":
+        if name == "second" and during_reuse:
             with patch("shutil.disk_usage", side_effect=lambda root: disk._replace(
                 total=100_000, free=5000 if versions[0].directory(root).exists() else 6000
             )):

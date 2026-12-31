@@ -85,6 +85,8 @@ def reclaim_space(
     roots = tuple(store.mount / path for path in directories)
     owner = store.owner(db)
     candidates: list[tuple[LockedCopy, str]] = []
+    linked_versions: dict[str, list[str]] = {}
+    selected: set[str] = set()
     removal_error = None
     with ExitStack() as locks, db.transaction():
         request = db.execute(
@@ -108,8 +110,9 @@ def reclaim_space(
             (incoming, request[0]),
         )
         for key, last_used in rows:
-            digest, _, size = describe_copy(store.root, key, owner)
-            if not size:
+            links: dict[str, tuple[int, int]] = {}
+            digest, _, size = describe_copy(store.root, key, owner, shared_links=links)
+            if not digest or not (size or links):
                 continue
             row = db.execute(
                 """SELECT t.requested_at, i.content->'assets'->t.asset_key
@@ -133,6 +136,16 @@ def reclaim_space(
             if copy is None:
                 continue
             candidates.append((copy, digest))
+            if size:
+                selected.add(key)
+            for obj, (count, length) in links.items():
+                versions = linked_versions.setdefault(obj, [])
+                versions.append(key)
+                if len(versions) == count:
+                    # Only the last unlink frees the contents. Include any
+                    # earlier publication that would otherwise free no bytes.
+                    selected.update(versions)
+                    size += length
             shortfall -= size
             if shortfall <= 0:
                 break
@@ -140,6 +153,8 @@ def reclaim_space(
             return
         verify_scan_source(store.mount, directories, check_file=check_file)
         for copy, digest in candidates:
+            if copy.key not in selected:
+                continue
             try:
                 if shutil.disk_usage(store.root).free >= required_free:
                     break
