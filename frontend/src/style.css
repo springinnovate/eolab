@@ -2380,6 +2380,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   margin-top: 3px; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums;
 }
 .raster-legend-labels span { grid-row: 1; justify-self: start; max-width: 100%; overflow-wrap: anywhere; }
+#raster-legend-minimum { grid-column: 1; }
 #raster-legend-maximum { grid-column: 2; justify-self: end; text-align: end; }
 #raster-legend-midpoint { position: absolute; max-width: 46%; transform: translateX(-50%); }
 .raster-legend-labels.staggered #raster-legend-midpoint { position: relative; grid-area: 2 / 1 / auto / -1; }
