@@ -4,7 +4,7 @@ import base64
 from dataclasses import dataclass
 import gzip
 import math
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import numpy
 from numpy.typing import NDArray
@@ -274,6 +274,8 @@ def selected_raster_area_for_catalog_selection(
     dataset: RasterDataset,
     sampling_area: CatalogSelectionSamplingArea,
     cancellation_requested: RasterReadCancellationCheck | None = None,
+    *,
+    summary: dict[str, Any] | None = None,
 ) -> SelectedRasterArea:
     """Read a catalog selection using the statistics owner's transformation budget.
 
@@ -281,6 +283,7 @@ def selected_raster_area_for_catalog_selection(
         dataset: Open, georeferenced source raster.
         sampling_area: Immutable catalog descriptor and authorized original source.
         cancellation_requested: Optional thread-safe cancellation predicate.
+        summary: Measurements from this selection's overlap calculation, if available.
 
     Returns:
         Projected polygon union and bounded source window.
@@ -294,6 +297,7 @@ def selected_raster_area_for_catalog_selection(
         sampling_area.resolved,
         RASTER_STATISTICS_MAX_TRANSFORMED_COORDINATES,
         cancellation_requested,
+        summary=summary,
     )
     return SelectedRasterArea(
         source_window=reader.source_window, projected_geometries=reader

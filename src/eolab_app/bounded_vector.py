@@ -1008,6 +1008,7 @@ class PolygonRasterizer:
         *,
         max_retained_polygon_bytes: int | None = 0,
         read_limits: VectorReadLimits | None = VectorReadLimits(),
+        summary: dict[str, Any] | None = None,
     ) -> None:
         """Find the raster window covering filtered polygons and optionally keep them.
 
@@ -1022,6 +1023,7 @@ class PolygonRasterizer:
                 Zero reads/projects polygons again for each mask. A positive limit retains exact
                 polygons until close(); None retains them without estimating memory.
             read_limits: Source-read budgets, or None for caller-supervised unlimited work.
+            summary: Measurements already made for this selection and read limits.
 
         Raises:
             ProjectedGeometryMemoryError: If projected polygons cannot fit.
@@ -1049,9 +1051,10 @@ class PolygonRasterizer:
         try:
             self.densify = BOUNDED_WGS84_DENSIFY_POINTS
             if maximum_coordinates is not None:
-                summary = selection_summary(
-                    filtered_vector, cancellation_requested, limits=read_limits
-                )
+                if summary is None:
+                    summary = selection_summary(
+                        filtered_vector, cancellation_requested, limits=read_limits
+                    )
                 prepare_raster_for_wgs84_bounds(dataset, summary["bbox"])
                 segments = summary["coordinates"] - summary["rings"]
                 self.densify = min(

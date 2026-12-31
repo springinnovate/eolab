@@ -115,7 +115,7 @@ def _check_large_selection_numeric_consumers(tmp_path: Path) -> None:
     from eolab_app.raster.models import CatalogRasterRequest
     from eolab_app.raster.source_identity import RasterSourceIdentity
     from eolab_app.raster.statistics import read_raster_statistics
-    from eolab_app.raster.paired_statistics import read_raster_paired_statistics
+    from eolab_app.raster import paired_statistics
     from eolab_app.sampling_area import CatalogSelectionSamplingArea
     from raster_aggregate_support import make_spec
     from raster_source_support import SOURCE
@@ -161,34 +161,18 @@ def _check_large_selection_numeric_consumers(tmp_path: Path) -> None:
     counts = np.bincount((expected.astype(int) - expected.min()) // width)
     assert single.histogram.integer_bin_width == width
     assert single.histogram.counts == counts.tolist()
-    paired = read_raster_paired_statistics(path, path, None, catalog_selection=area)
-    import eolab_app.raster.paired_statistics as paired_reader
-
-    def complete_geometry_mask(
-        dataset: rasterio.io.DatasetReader, *unused: object
-    ) -> object:
-        """Return the complete-geometry mask on the same paired reference grid.
-
-        Args:
-            dataset: The existing paired reader's open reference source.
-            unused: Descriptor and cancellation arguments unused by the oracle.
-
-        Returns:
-            The complete precise projected polygon selection.
-        """
-        return selected_raster_area_for_wgs84_polygons(
-            dataset, tuple(geometries), 500000
-        )
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            paired_reader,
-            "selected_raster_area_for_catalog_selection",
-            complete_geometry_mask,
-        )
-        baseline_paired = read_raster_paired_statistics(
+    paired = paired_statistics.read_raster_paired_statistics(
+        path, path, None, catalog_selection=area
+    )
+    with patch.object(
+        paired_statistics,
+        "selected_raster_area_for_catalog_selection",
+        return_value=original,
+    ) as full_selection:
+        baseline_paired = paired_statistics.read_raster_paired_statistics(
             path, path, None, catalog_selection=area
         )
+    full_selection.assert_called_once()
     assert paired == baseline_paired
 
     native_area = AggregateArea(
