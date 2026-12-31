@@ -426,6 +426,13 @@ test("empty, skipped-only and nearly complete queues distinguish a missing readi
     assert.match(get("sync-empty").textContent, /No eligible files/);
     assert.equal(get("skipped-bytes").textContent, "20 B");
 
+    status = {...empty, last_healthy_scan: date, transfers: {on_demand: {files: 31, bytes: 900}}};
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("on_demand-files").textContent, "31");
+    assert.match(get("sync-empty").textContent, /when you use/);
+    assert.equal(get("sync-totals").hidden, true);
+
     status = {...empty, disk_bytes: {total: 6000, used: 6000, free: 0, reserve: 300},
         transfers: {ready: {files: 2, bytes: 999}, pending: {files: 1, bytes: 1}}};
     get("refresh").click();
@@ -457,7 +464,7 @@ test("empty, skipped-only and nearly complete queues distinguish a missing readi
     assert.match(get("storage-warning").textContent, /five minutes/);
 
     status.disk_bytes = {total: 1000, used: 850, free: 150, reserve: 50};
-    status.transfers = {ready: {files: 2, bytes: 200}};
+    status.transfers = {ready: {files: 2, bytes: 200}, on_demand: {files: 31, bytes: 900}};
     get("refresh").click();
     await setImmediate();
     assert.equal(get("sync-percent").textContent, "100%");

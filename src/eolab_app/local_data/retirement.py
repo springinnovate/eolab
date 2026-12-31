@@ -10,7 +10,7 @@ from pathlib import Path
 
 import psycopg
 
-from eolab_app.local_data.ownership import release_copy
+from eolab_app.local_data.ownership import lock_copy
 from eolab_app.local_data.review import source_absent, verify_scope
 
 
@@ -60,10 +60,14 @@ def retire_one(
             ).fetchone() is not None:
                 action = "cancelled"
             else:
-                totals = release_copy(root, key, owner, receipt)
-                action = "shared" if totals is None else "removed"
-                if totals:
-                    files, size = totals.files, totals.size_bytes
+                with lock_copy(root, key) as copy:
+                    action = "removed"
+                    if copy is not None:
+                        totals = copy.release(owner, receipt)
+                        if totals is None:
+                            action = "shared"
+                        else:
+                            files, size = totals.files, totals.size_bytes
         except (OSError, RuntimeError, ValueError, TypeError) as error:
             reason = (
                 "A reader is using a copy. Cleanup will retry."

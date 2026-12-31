@@ -40,7 +40,8 @@ from eolab_app.catalog.reconciliation import MissingItemReconciler, RemovalPlan
 from eolab_app.catalog.copy_files import CatalogCopyFiles
 from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
 from eolab_app.catalog.stac_api import stamp_temporal_publications
-from eolab_app.mounted_data import COPY_KEY
+from eolab_app.mounted_data import COPY_KEY, LocalDataset, file_record
+from eolab_app.local_data.ownership import describe_copy
 from eolab_app.local_data.review import CleanupReview
 from eolab_app.local_data.store import MirrorStore, catalog_version
 from eolab_app.local_data.worker import MirrorWorker
@@ -181,14 +182,15 @@ def _commit(db: psycopg.Connection, item: dict[str, Any]) -> None:
 
 
 def _admit(
-    worker: MirrorWorker, db: psycopg.Connection, source: Path
+    worker: MirrorWorker, db: psycopg.Connection, source: Path, *, accessed: bool = True
 ) -> dict[str, Any]:
-    """Send the successful scan batch notification after the Catalog commit.
+    """Commit a scanned raster and optionally simulate its first authorized read.
 
     Args:
         worker: Copier owning the queue under test.
         db: Autocommit test connection.
         source: File to admit under the test Catalog identity.
+        accessed: Request a copy unless the test exercises the first read itself.
 
     Returns:
         Stored Item with the current file identity.
@@ -196,6 +198,10 @@ def _admit(
     item = mounted_geotiff_item(source.as_uri())
     _commit(db, item)
     asyncio.run(worker.store.items_written(((item["collection"], item["id"]),)))
+    if accessed:
+        version = catalog_version(worker.store.mount, item["assets"]["data"])
+        assert version is not None
+        worker.store.record_access((version.key,))
     return item
 
 
@@ -223,6 +229,8 @@ def _queue_rasters(
         version = catalog_version(worker.store.mount, item["assets"]["data"])
         assert version is not None
         queued.append((item["id"], version))
+    for _, version in queued:
+        worker.store.record_access((version.key,))
     return queued
 
 
@@ -241,7 +249,7 @@ def test_map_addition_prioritizes_only_a_successful_publication(
     """
     worker, db, source = mirror
     ((_, older),) = _queue_rasters(worker, db, source, 1)
-    item = _admit(worker, db, source)
+    item = _admit(worker, db, source, accessed=False)
     version = catalog_version(worker.store.mount, item["assets"]["data"])
     assert version is not None
     if outcome == "denied":
@@ -293,6 +301,9 @@ def test_map_addition_prioritizes_only_a_successful_publication(
     assert worker.run_once(db)
     assert (version.published(worker.store.root) is not None) == (outcome == "added")
     assert (older.published(worker.store.root) is not None) == (outcome != "added")
+    if outcome != "added":
+        assert not worker.run_once(db)
+        assert "on_demand" in worker.store.status()["transfers"]
 
 
 def test_recent_copies_take_turns_with_the_oldest_transfer(
@@ -308,7 +319,7 @@ def test_recent_copies_take_turns_with_the_oldest_transfer(
     store = worker.store
     for index in (1, 2, 3, 4, 2):
         item_id, version = queue[index]
-        store.prioritize_copy(item_id, version.key)
+        store.record_access((version.key,))
     assert store.status()["transfers"]["pending"]["files"] == len(queue)
     for turn, expected in enumerate((2, 4, 3, 0, 5, 1)):
         if turn == 2:
@@ -317,12 +328,247 @@ def test_recent_copies_take_turns_with_the_oldest_transfer(
             assert worker.start(db)
         if turn == 3:
             item_id, version = queue[5]
-            store.prioritize_copy(item_id, version.key)
+            store.record_access((version.key,))
         assert worker.run_once(db)
         item_id, version = queue[expected]
         assert version.published(store.root) is not None, expected
-        store.prioritize_copy(item_id, version.key)
+        store.record_access((version.key,))
     assert not worker.run_once(db)
+
+
+@pytest.mark.parametrize(
+    "scenario", ["none", "reader", "missing", "peer", "insufficient", "two", "blocks", "oversize", "error"]
+)
+def test_cache_reclaims_only_enough_safe_versions_in_last_use_order(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+    second_deployment: tuple[MirrorWorker, psycopg.Connection],
+    scenario: str,
+) -> None:
+    """Use a second access to change eviction order and keep protected copies.
+
+    Args:
+        mirror: Worker with real raster inputs and a disposable queue.
+        second_deployment: Independent Catalog sharing the same local disk.
+        scenario: Reader or ownership protection, or a disk capacity boundary.
+    """
+    worker, db, source = mirror
+    store = worker.store
+    (_, first), (_, second) = _queue_rasters(worker, db, source, 2)
+    assert worker.run_once(db) and worker.run_once(db)
+    store.record_access((first.key,))
+    if scenario == "peer":
+        peer, other = second_deployment
+        item = build_stac_item(store.mount, second.source)
+        _commit(other, item)
+        peer.store.resync(other)
+        peer.store.record_access((second.key,))
+        assert peer.run_once(other)
+    elif scenario == "missing":
+        second.source.rename(second.source.with_suffix(".offline"))
+    incoming = _admit(worker, db, source)
+    version = catalog_version(store.mount, incoming["assets"]["data"])
+    assert version is not None
+    disk = shutil.disk_usage(store.root)
+    total, free = 100_000, 5000
+    if scenario == "insufficient":
+        free -= 2 * first.size_bytes
+    elif scenario in {"two", "blocks", "error"}:
+        free -= 1
+    elif scenario == "oversize":
+        total, free = version.size_bytes, 0
+
+    def usage(path: Path) -> Any:
+        """Reflect the real files removed under a simulated capacity limit.
+
+        Args:
+            path: Destination filesystem queried by the worker.
+
+        Returns:
+            Simulated filesystem totals and available bytes.
+        """
+        assert path == store.root
+        freed = sum(v.size_bytes for v in (first, second) if not v.destination(path).exists())
+        if scenario == "blocks" and freed:
+            # Releasing one small file may recover an entire filesystem block.
+            freed = 4096
+        return disk._replace(total=total, free=free + freed)
+
+    unlink = Path.unlink
+
+    def remove_file(path: Path, *, missing_ok: bool = False) -> None:
+        """Simulate a failed second removal after the oldest copy is gone.
+
+        Args:
+            path: Local path being removed.
+            missing_ok: Allow a missing staging file.
+
+        Raises:
+            OSError: The newer copy cannot be removed.
+        """
+        if scenario == "error" and path == first.destination(store.root):
+            raise PermissionError(errno.EACCES, "read only")
+        unlink(path, missing_ok=missing_ok)
+
+    with local_reads(), patch("shutil.disk_usage", side_effect=usage), patch.object(Path, "unlink", remove_file):
+        if scenario == "reader":
+            assert second.published(store.root) is not None
+        assert worker.run_once(db)
+    if scenario == "error":
+        assert first.published(store.root) and not second.published(store.root)
+        assert store.status()["transfers"]["on_demand"]["files"] == 1
+        store.record_access((second.key,))
+        assert worker.run_once(db) and second.published(store.root)
+        return
+    if scenario in {"insufficient", "oversize"}:
+        assert first.published(store.root) and second.published(store.root)
+        assert "waiting_for_space" in store.status()["transfers"]
+        assert not version.published(store.root)
+        return
+    if scenario == "two":
+        assert version.published(store.root)
+        assert not first.published(store.root) and not second.published(store.root)
+        assert store.status()["transfers"]["on_demand"]["files"] == 2
+        return
+    victim, kept = (second, first) if scenario in {"none", "blocks"} else (first, second)
+    assert version.published(store.root) and kept.published(store.root)
+    assert victim.published(store.root) is None and victim.source.exists()
+    assert store.status()["transfers"]["on_demand"]["files"] == 1
+    assert db.execute("SELECT count(*) FROM pgstac.items").fetchone() == (3,)
+    assert not worker.run_once(db)
+    db.execute("SELECT pg_advisory_unlock_all()")
+    assert worker.start(db) and not worker.run_once(db)
+    assert victim.published(store.root) is None
+    store.record_access((victim.key,))
+    assert worker.run_once(db) and victim.published(store.root)
+
+
+def test_access_during_publication_keeps_the_claim(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Finish the transfer even when a reader updates its timestamp during publication.
+
+    Args:
+        mirror: Isolated worker, queue and mounted raster.
+    """
+    worker, db, source = mirror
+    ((_, version),) = _queue_rasters(worker, db, source, 1)
+    copied = Event()
+    run = subprocess.run
+    with psycopg.connect(worker.store.conninfo) as reader, ThreadPoolExecutor(1) as pool:
+        def copy(command: list[str], *, check: bool) -> None:
+            """Hold a concurrent access update until the worker tries to publish.
+
+            Args:
+                command: Real rsync command.
+                check: Whether to propagate transfer failures.
+            """
+            run(command, check=check)
+            reader.execute("UPDATE eolab_local.transfers SET requested_at = clock_timestamp()")
+            copied.set()
+
+        with patch.object(subprocess, "run", copy):
+            pending = pool.submit(worker.run_once, db)
+            try:
+                assert copied.wait(10)
+                deadline = monotonic() + 10
+                while not reader.execute(
+                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", (db.info.backend_pid,)
+                ).fetchone()[0]:
+                    assert monotonic() < deadline
+                    sleep(0.01)
+            finally:
+                reader.commit()
+            assert pending.result(timeout=10)
+    assert version.published(worker.store.root) is not None
+    assert "ready" in worker.store.status()["transfers"]
+
+
+@pytest.mark.parametrize(
+    "scenario", ["together", "during_reuse", "rsync_failure", "unlink_failure"]
+)
+def test_eviction_reclaims_shared_members_only_after_the_last_publication(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path], scenario: str
+) -> None:
+    """Retain ownership through staging and budget shared bytes exactly once.
+
+    Args:
+        mirror: Temporary Catalog, worker and two storage roots.
+        scenario: Evict copies together, during reuse or after a transfer or removal fails.
+    """
+    worker, db, source = mirror
+    store = worker.store
+    common = source.with_name("common.bin")
+    common.write_bytes(b"x" * 50_000)
+    versions = []
+    disk = shutil.disk_usage(store.root)
+    for name in ("first", "second"):
+        primary = source.with_name(name + ".bin")
+        primary.write_bytes(b"y" * 1000)
+        asset = {"href": primary.as_uri(), COPY_KEY: file_record(primary, [primary, common])}
+        version = catalog_version(store.mount, asset)
+        assert isinstance(version, LocalDataset)
+        versions.append(version)
+        item = {"collection": "datasets", "id": name, "assets": {"data": asset}}
+        _commit(db, item)
+        asyncio.run(store.items_written((("datasets", name),)))
+        store.record_access((version.key,))
+        if name == "second" and scenario != "together":
+            with patch("shutil.disk_usage", side_effect=lambda root: disk._replace(
+                total=100_000, free=5000 if versions[0].directory(root).exists() else 6000
+            )):
+                if scenario == "rsync_failure":
+                    with patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(
+                        11, "rsync"
+                    )):
+                        assert worker.run_once(db)
+                    assert version.published(store.root) is None
+                    assert not any((store.root / "objects").glob("*/*"))
+                else:
+                    assert worker.run_once(db)
+            assert versions[0].published(store.root) is None
+            if scenario == "rsync_failure":
+                store.request_resync()
+                assert worker.run_once(db)
+        else:
+            assert worker.run_once(db)
+        assert version.published(store.root) is not None
+
+    # Only the shared member is large enough to make room for this raster.
+    large = write_source(source.with_name("large.tif"), numpy.ones((100, 100), "uint8"))
+    item = _admit(worker, db, large)
+    incoming = catalog_version(store.mount, item["assets"]["data"])
+    assert incoming is not None
+    with patch("shutil.disk_usage", side_effect=lambda root: disk._replace(
+        total=100_000, free=5000 if any((root / "objects").glob("*/*")) else 55_000
+    )):
+        if scenario == "unlink_failure":
+            member = versions[1].directory(store.root) / common.name
+            unlink = Path.unlink
+
+            def block_removal(path: Path, *, missing_ok: bool = False) -> None:
+                """Simulate losing write access after the worker removed the object link.
+
+                Args:
+                    path: File being removed.
+                    missing_ok: Allow a previously removed file.
+
+                Raises:
+                    PermissionError: The publication directory is read-only.
+                """
+                if path == member:
+                    raise PermissionError(errno.EACCES, "Read-only publication")
+                unlink(path, missing_ok=missing_ok)
+
+            with patch.object(Path, "unlink", block_removal):
+                assert worker.run_once(db)
+            assert member.stat().st_nlink == 1
+            assert versions[1].published(store.root) is not None
+            assert incoming.published(store.root) is None
+            store.request_resync()
+        assert worker.run_once(db)
+    assert incoming.published(store.root) is not None
+    assert not any((store.root / "objects").glob("*/*"))
+    assert common.stat().st_size == 50_000
 
 
 def test_large_priority_copy_waits_while_smaller_files_fit(
@@ -340,7 +586,7 @@ def test_large_priority_copy_waits_while_smaller_files_fit(
     item = _admit(worker, db, large)
     version = catalog_version(store.mount, item["assets"]["data"])
     assert version is not None
-    store.prioritize_copy(item["id"], version.key)
+    store.record_access((version.key,))
     resolver = MountedRasterResolver(store.mount, local_data_path=store.root)
     # Five percent of 100,001 bytes rounds up to 5,001 bytes.
     disk = shutil.disk_usage(store.root)._replace(total=100_001, free=5000 + version.size_bytes)
@@ -360,7 +606,7 @@ def test_large_priority_copy_waits_while_smaller_files_fit(
                FROM eolab_local.transfers WHERE item_id = %s""",
             (item["id"],),
         ).fetchone() == (True,)
-        store.prioritize_copy(item["id"], version.key)
+        store.record_access((version.key,))
         assert worker.run_once(db)
         assert small.published(store.root) is not None
         assert not worker.run_once(db)
@@ -386,12 +632,13 @@ def test_priority_respects_retries_replacement_and_removal(
     worker, db, source = mirror
     store = worker.store
     failed, ordinary, replaced, retired = _queue_rasters(worker, db, source, 4)
+    store.record_access((failed[1].key,))
     check = store.mount / worker.check_file
     check.unlink()
     assert not worker.run_once(db)
     check.touch()
-    store.prioritize_copy(failed[0], failed[1].key)
-    store.prioritize_copy(replaced[0], replaced[1].key)
+    store.record_access((failed[1].key,))
+    store.record_access((replaced[1].key,))
     path = replaced[1].source
     path.unlink()
     write_source(path, numpy.array([[76, 81]], dtype="uint8"))
@@ -400,8 +647,8 @@ def test_priority_respects_retries_replacement_and_removal(
     _commit(db, item)
     asyncio.run(store.items_written(((item["collection"], item["id"]),)))
     # A delayed response to the old map request must not promote its replacement.
-    store.prioritize_copy(replaced[0], replaced[1].key)
-    store.prioritize_copy(retired[0], retired[1].key)
+    store.record_access((replaced[1].key,))
+    store.record_access((retired[1].key,))
     db.execute("DELETE FROM pgstac.items WHERE id = %s", (retired[0],))
     asyncio.run(store.scan_completed())
     assert worker.run_once(db)
@@ -409,9 +656,11 @@ def test_priority_respects_retries_replacement_and_removal(
     assert failed[1].published(store.root) is None
     assert retired[1].published(store.root) is None
     assert replaced[1].published(store.root) is None
-    assert worker.run_once(db)
+    assert not worker.run_once(db)
     current = catalog_version(store.mount, item["assets"]["data"])
-    assert current is not None and current.published(store.root) is not None
+    assert current is not None
+    store.record_access((current.key,))
+    assert worker.run_once(db) and current.published(store.root) is not None
     assert not worker.run_once(db)
 
 
@@ -487,7 +736,7 @@ def test_scan_to_offline_pixel_and_admin_repair(
         assert client.post(url + "/resync", auth=auth).status_code == 403
         assert _scan(client)["state"] == "completed"
         progress = client.get(url, auth=auth)
-        assert progress.json()["transfers"]["pending"]["files"] == 1
+        assert progress.json()["transfers"]["on_demand"]["files"] == 1
         assert progress.json()["disk_bytes"]["free"] > 0
         last_scan = progress.json()["last_healthy_scan"]
         assert last_scan and str(store.root) not in progress.text
@@ -495,10 +744,23 @@ def test_scan_to_offline_pixel_and_admin_repair(
         item = next(iter(writer.write_session.items.values()))
         resolver = MountedRasterResolver(store.mount, local_data_path=store.root)
         assert resolver.resolve(item) == source
+        assert not worker.run_once(db)
+        store.request_resync()
+        assert not worker.run_once(db)
+        assert client.get(url, auth=auth).json()["transfers"] == progress.json()["transfers"]
+        response = client.post(
+            "/api/raster-analysis/pixels",
+            json={"collectionId": item["collection"], "itemId": item["id"],
+                  "longitude": -0.5, "latitude": 0.5},
+        )
+        assert response.status_code == 200 and response.json()["value"] == 12
+        assert resolver.resolve(item) == source
+        assert client.get(url, auth=auth).json()["transfers"]["pending"]["files"] == 1
         assert worker.run_once(db)
         local = resolver.resolve(item)
         assert local.is_relative_to(store.root)
         assert local.read_bytes() == source.read_bytes()
+        initial_use = db.execute("SELECT requested_at FROM eolab_local.transfers").fetchone()[0]
         store.mount.rename(store.mount.with_name("offline"))
         assert _scan(client)["state"] == "failed"
         assert client.get(url, auth=auth).json()["last_healthy_scan"] == last_scan
@@ -522,6 +784,8 @@ def test_scan_to_offline_pixel_and_admin_repair(
             )
             assert response.status_code == 200, response.text
             assert response.json()["value"] == 12
+        assert db.execute("SELECT requested_at FROM eolab_local.transfers").fetchone()[0] > initial_use
+        assert not worker.run_once(db)
         assert not calls
         store.mount.with_name("offline").rename(store.mount)
         local.unlink()
@@ -731,12 +995,12 @@ def test_independent_deployments_share_one_transfer(
     first, db, source = mirror
     second, other = second_deployment
     first = replace(first, bandwidth_mib_per_sec=50)
-    item = _admit(first, db, source)
+    item = _admit(first, db, source, accessed=False)
     _commit(other, item)
     second.store.resync(other)
     version = catalog_version(first.store.mount, item["assets"]["data"])
     assert version is not None
-    second.store.prioritize_copy(item["id"], version.key)
+    second.store.record_access((version.key,))
     assert (
         other.execute("SELECT requested_at FROM eolab_local.transfers").fetchone()[0]
         is not None
@@ -744,6 +1008,7 @@ def test_independent_deployments_share_one_transfer(
     assert db.execute("SELECT requested_at FROM eolab_local.transfers").fetchone() == (
         None,
     )
+    first.store.record_access((version.key,))
     second.store.request_resync()
     root = first.store.root
     resolver = MountedRasterResolver(first.store.mount, local_data_path=root)
@@ -784,7 +1049,7 @@ def test_independent_deployments_share_one_transfer(
                 # The peer can adopt the first copy even at the reserve.
                 disk = shutil.disk_usage(root)._replace(total=100_000, free=5000)
                 concurrent.setattr(shutil, "disk_usage", lambda path: disk)
-            first.store.prioritize_copy(item["id"], version.key)
+            first.store.record_access((version.key,))
             waiting = pool.submit(second.run_once, other)
             deadline = monotonic() + 10
             while (
@@ -953,14 +1218,17 @@ def test_http_download_and_analysis_respect_catalog_permissions(
     asset["eolab:access"] = {"kind": "catalog"}
     _commit(db, item)
     asyncio.run(worker.store.items_written(((item["collection"], item["id"]),)))
-    assert worker.run_once(db)
+    assert not worker.run_once(db)
     expected = cog.read_bytes()
-    cog.unlink()
     params = {"collection": item["collection"], "item": item["id"], "asset": "data"}
     transport = httpx2.MockTransport(lambda _: httpx2.Response(200, json=item))
     with TestClient(
         application.create_app(version_file_path, catalog_transport=transport)
     ) as client:
+        response = client.get(asset["href"], params=params)
+        assert response.status_code == 200 and response.content == expected
+        assert worker.run_once(db)
+        cog.unlink()
         response = client.get(asset["href"], params=params)
         assert response.status_code == 200 and response.content == expected
         assert "optimized%20rainfall.tif" in response.headers["content-disposition"]
@@ -1060,6 +1328,10 @@ def test_resync_leaves_unlisted_external_masks_on_nas(
     item = mounted_geotiff_item(source.as_uri())
     _commit(db, item)
     worker.store.request_resync()
+    assert not worker.run_once(db)
+    version = catalog_version(worker.store.mount, item["assets"]["data"])
+    assert version is not None
+    worker.store.record_access((version.key,))
     assert worker.run_once(db)
     assert worker.store.status()["transfers"]["skipped"]["files"] == 1
     assert not list(worker.store.root.rglob("*.tif"))
@@ -1068,7 +1340,7 @@ def test_resync_leaves_unlisted_external_masks_on_nas(
 def _queue_dataset(
     worker: MirrorWorker, db: psycopg.Connection, item: dict[str, Any]
 ) -> None:
-    """Record the scan's private metadata and notify the real transfer queue.
+    """Register the scan and request each eligible dataset in the test item.
 
     Args:
         worker: Copier under test.
@@ -1078,6 +1350,11 @@ def _queue_dataset(
     asyncio.run(CatalogCopyFiles(worker.store.mount).finalize(item))
     _commit(db, item)
     asyncio.run(worker.store.items_written(((item["collection"], item["id"]),)))
+
+    worker.store.record_access(tuple(
+        version.key for asset in item["assets"].values()
+        if (version := catalog_version(worker.store.mount, asset)) is not None
+    ))
 
 
 @pytest.mark.parametrize("format_name", ["shapefile", "geopackage"])
@@ -1151,6 +1428,7 @@ def test_vector_copy_is_complete_before_use(
         with patch("shutil.disk_usage", return_value=disk._replace(total=100_000, free=5000 + size)):
             assert worker.run_once(db)
         assert resolver.resolve(item) == local
+        assert describe_copy(root, original.dataset.key, worker.store.owner(db))[2] == original.dataset.size_bytes
     else:
         # A different Catalog layer in the same container shares its bytes.
         _queue_dataset(worker, db, {**item, "id": "other-layer"})
@@ -1374,8 +1652,14 @@ def test_vector_container_keeps_all_layers_offline(
     assert items
     for item in items:
         _queue_dataset(worker, db, item)
-    for _ in items:
+    with patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(11, "rsync")) as run:
         assert worker.run_once(db)
+        assert not worker.run_once(db)
+        assert run.call_count == 1
+    assert len(worker.store.status()["failures"]) == 1
+    worker.store.request_resync()
+    assert worker.run_once(db)
+    assert not worker.run_once(db)
     expected_files = len(list(source.iterdir())) if kind == "gdb" else 1
     assert worker.store.status()["transfers"]["ready"]["files"] == expected_files
     mount.rename(mount.with_name("offline"))
@@ -1645,13 +1929,15 @@ def test_cleanup_defers_active_reads_and_rechecks_tickets_on_restart(
     asyncio.run(worker.store.items_written(key))
     assert db.execute(
         "SELECT state FROM eolab_local.transfers WHERE item_id = %s", (admitted["id"],)
-    ).fetchone() == ("pending",)
+    ).fetchone() == ("on_demand",)
     original.rename(version.source)
     restored = build_stac_item(worker.store.mount, version.source)
     _commit(db, restored)
     asyncio.run(worker.store.items_written(key))
     current = catalog_version(worker.store.mount, restored["assets"]["data"])
-    assert worker.run_once(db) and current is not None and current.published(worker.store.root)
+    assert current is not None and not worker.run_once(db)
+    worker.store.record_access((current.key,))
+    assert worker.run_once(db) and current.published(worker.store.root)
 
 
 def test_cleanup_releases_only_the_last_deployments_claim(

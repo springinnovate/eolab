@@ -11,6 +11,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,7 +25,8 @@ from eolab_app.local_data.datasets import (
     require_directory,
     stage_dataset,
 )
-from eolab_app.local_data.ownership import claim, record_copy
+from eolab_app.local_data.eviction import reclaim_space
+from eolab_app.local_data.ownership import claim, record_copy, verified_objects
 from eolab_app.local_data.retirement import retire_one
 from eolab_app.local_data.store import MirrorStore, catalog_version, complete_copy
 from eolab_app.mounted_data import LocalDataset
@@ -286,7 +288,10 @@ class MirrorWorker:
         failure: str | None = None,
         totals: CopyTotals | None = None,
     ) -> bool:
-        """Record the claimed version's outcome, keeping priority while waiting for space.
+        """Record a single attempt and retry deadline for layers sharing the same bytes.
+
+        A superseded claim cannot update a replacement. A skipped layer does
+        not prevent other layers from independently verifying their admission.
 
         Args:
             db: Worker session.
@@ -304,18 +309,27 @@ class MirrorWorker:
         """
         return (
             db.execute(
-                """UPDATE eolab_local.transfers
+                """WITH claim AS (
+                   SELECT collection, item_id, asset_key, version FROM eolab_local.transfers
+                   WHERE collection = %s AND item_id = %s AND asset_key = %s
+                     AND version = %s AND state = 'copying' FOR UPDATE
+               )
+               UPDATE eolab_local.transfers t
                SET state = %s, failure = %s,
-                   requested_at = CASE WHEN %s THEN requested_at END,
+                   requested_at = CASE WHEN %s THEN NULL ELSE requested_at END,
                    next_attempt = now() + interval '5 minutes',
                    size_bytes = coalesce(%s, size_bytes),
                    file_count = coalesce(%s, file_count)
-               WHERE collection = %s AND item_id = %s AND asset_key = %s
-                 AND version = %s AND state = 'copying'""",
-                (state, failure, state == "waiting_for_space", totals.size_bytes if totals else None,
-                 totals.files if totals else None, *asset_id, key),
+               FROM claim
+               WHERE t.version = claim.version AND (
+                   (t.state = 'copying' AND (t.collection, t.item_id, t.asset_key)
+                      = (claim.collection, claim.item_id, claim.asset_key)) OR
+                   (%s AND t.state IN ('pending', 'failed', 'waiting_for_space')))""",
+                (*asset_id, key, state, failure, state == "skipped",
+                 totals.size_bytes if totals else None, totals.files if totals else None,
+                 state != "skipped"),
             ).rowcount
-            == 1
+            > 0
         )
 
     def _rsync_command(self) -> list[str]:
@@ -358,22 +372,28 @@ class MirrorWorker:
         stage = staging / f"eolab-{uuid4().hex}.part"
         stage.mkdir()
         try:
-            totals, members = stage_dataset(
+            with stage_dataset(
                 version, stage, root, tuple(mount / path for path in self.directories),
                 self._rsync_command(),
-            )
-            with db.transaction():
+                partial(reclaim_space, db, self.store, self.directories, self.check_file, version.key),
+                partial(verified_objects, root, version.key),
+            ) as (totals, members), db.transaction():
                 if self._current(db, asset_id) != version:
                     self._finish(db, asset_id, version.key, "skipped")
                 elif self._finish(db, asset_id, version.key, "ready", totals=totals):
                     # Only an incomplete copy of this same version can already exist.
                     # Keep it out of the published namespace during repair.
+                    previous = None
                     if destination.exists():
                         if not stat.S_ISDIR(destination.lstat().st_mode):
                             raise OSError("Invalid local publication")
-                        destination.rename(staging / f"eolab-{uuid4().hex}.part")
+                        previous = destination.rename(staging / f"eolab-{uuid4().hex}.part")
                     stage.rename(destination)
                     record_copy(root, version.key, self.store.owner(db), members)
+                    if previous is not None:
+                        # Release repaired hard links now. An abandoned staging
+                        # directory would keep the old inodes in the cache.
+                        shutil.rmtree(previous)
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
@@ -421,7 +441,10 @@ class MirrorWorker:
                 part.lstat().st_mode
             ):
                 part.unlink()
-        require_copy_space(root, version.size_bytes, CopyTotals(1, version.size_bytes))
+        require_copy_space(
+            root, version.size_bytes, CopyTotals(1, version.size_bytes),
+            partial(reclaim_space, db, self.store, self.directories, self.check_file, version.key),
+        )
         stage = staging / f"eolab-{uuid4().hex}.part"
         with stage.open("xb"):
             pass
