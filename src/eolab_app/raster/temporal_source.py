@@ -8,11 +8,10 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from affine import Affine
 from rasterio.crs import CRS
-import yaml
 
 from eolab_app.cube_range_cache import UNAVAILABLE, read_cache_info
 from eolab_app.raster.errors import RasterAssetError, RasterConflictError
@@ -32,8 +31,8 @@ from eolab_app.raster.temporal import TemporalObservation
 @contextmanager
 def open_temporal_catalog(
     item: dict[str, Any], selection: TemporalVariableSelection, mount: Path
-) -> Iterator[tuple[Path, sqlite3.Connection]]:
-    """Open the selected variable's producer catalog inside its authorized mount.
+) -> Iterator[tuple[Path, Path, sqlite3.Connection]]:
+    """Open the observation index named by the last Catalog scan.
 
     Args:
         item: Authoritative admitted temporal Catalog Item.
@@ -41,43 +40,39 @@ def open_temporal_catalog(
         mount: Source mount enclosing the descriptor and archive.
 
     Yields:
-        Confined archive directory and a read-only SQLite connection.
+        Confined archive directory, index path and read-only SQLite connection.
 
     Raises:
         RasterAssetError: If the variable is unknown or a source escapes its mount.
-        RasterConflictError: If the descriptor, catalog or returned metadata cannot be read.
+        RasterConflictError: If the index or observation metadata is unavailable.
     """
-    variables = item["properties"]["cube:variables"]
-    if selection.variable not in variables:
+    if selection.variable not in item["properties"]["cube:variables"]:
         raise RasterAssetError("This dataset does not contain the selected variable.")
+    asset = item["assets"]["eolab:temporal-source"]
+    href = asset["href"]
+    index_name = asset.get("eolab:observation-catalog")
+    if not isinstance(index_name, str) or not index_name:
+        raise RasterConflictError(
+            "The Catalog has no observation index. Rescan the dataset folder."
+        )
     try:
         mount = mount.resolve()
-        uri = urlsplit(item["assets"]["eolab:temporal-source"]["href"])
-        mount_uri = urlsplit(mount.as_uri())
-        prefix = unquote(mount_uri.path).rstrip("/") + "/"
-        uri_path = unquote(uri.path)
-        if (
-            uri.scheme != "file"
-            or uri.netloc != mount_uri.netloc
-            or uri.query
-            or uri.fragment
-            or not uri_path.startswith(prefix)
-        ):
+        # Both the scanner and the local copy resolver use Path.as_uri().
+        prefix = mount.as_uri().removesuffix("/") + "/"
+        if not href.startswith(prefix) or "?" in href or "#" in href:
             raise RasterAssetError("The temporal dataset is outside the source mount.")
-        descriptor = (mount / uri_path[len(prefix) :]).resolve()
-        if not descriptor.is_relative_to(mount):
+        root = (mount / unquote(href[len(prefix) :])).resolve().parent
+        if not root.is_relative_to(mount):
             raise RasterAssetError("The temporal dataset is outside the source mount.")
-        description = yaml.safe_load(descriptor.read_text(encoding="utf-8"))
-        root = descriptor.parent
-        catalog = (root / description["source"]["catalog"]).resolve()
-        if not catalog.is_relative_to(root):
+        catalog = (root / index_name).resolve()
+        if Path(index_name).is_absolute() or not catalog.is_relative_to(root):
             raise RasterAssetError("The temporal catalog is outside its archive.")
         catalog_uri = catalog.as_uri()
         if catalog.drive.startswith("\\\\"):
             catalog_uri = catalog_uri.replace("file://", "file:////", 1)
         with closing(sqlite3.connect(f"{catalog_uri}?mode=ro", uri=True)) as connection:
-            yield root, connection
-    except (OSError, sqlite3.Error, yaml.YAMLError, ValueError, OverflowError) as error:
+            yield root, catalog, connection
+    except (OSError, sqlite3.Error, ValueError, OverflowError) as error:
         raise RasterConflictError(
             "The temporal dataset metadata could not be read."
         ) from error
@@ -124,15 +119,13 @@ def get_temporal_observations(
         RasterAssetError: If the variable is unknown or a source escapes its mount.
         RasterConflictError: If an observation is absent or metadata cannot be read.
     """
-    variables = item["properties"]["cube:variables"]
-    with open_temporal_catalog(item, selection, mount) as (root, connection):
+    label_range = isinstance(selection, ObservationLabelInterval)
+    with open_temporal_catalog(item, selection, mount) as (root, catalog, connection):
+        variable = item["properties"]["cube:variables"][selection.variable]
         if isinstance(selection, TemporalRasterSelection):
             condition = "valid_time = ?"
             parameters = (selection.time.timestamp(),)
-        elif (
-            isinstance(selection, ObservationLabelInterval)
-            or variables[selection.variable]["eolab:time_support"] == "instantaneous"
-        ):
+        elif label_range or variable["eolab:time_support"] == "instantaneous":
             condition = "valid_time >= ? AND valid_time < ?"
             parameters = (
                 selection.start_time.timestamp(),
@@ -144,18 +137,15 @@ def get_temporal_observations(
                 selection.end_time.timestamp(),
                 selection.start_time.timestamp(),
             )
-        catalog = None
-        if isinstance(selection, ObservationLabelInterval):
-            if not read_cache_info(connection, selection.variable):
-                raise RasterConflictError(UNAVAILABLE)
-            catalog = Path(connection.execute("PRAGMA database_list").fetchone()[2])
+        if label_range and not read_cache_info(connection, selection.variable):
+            raise RasterConflictError(UNAVAILABLE)
         observations = read_archive_observations(
             root,
             connection,
             selection.variable,
             condition,
             parameters,
-            catalog,
+            catalog if label_range else None,
             item["assets"]["eolab:temporal-source"].get("eolab:publication_id"),
             require_regular_files=require_regular_files,
         )
@@ -286,7 +276,7 @@ def get_temporal_time_choices(
     shift = int(
         period in {"calendar_year", "calendar_month", "calendar_day", "explicit"}
     )
-    with open_temporal_catalog(item, query, mount) as (_, connection):
+    with open_temporal_catalog(item, query, mount) as (_, _, connection):
         months = tuple(
             month
             for (month,) in connection.execute(
