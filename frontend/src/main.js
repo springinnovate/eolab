@@ -14,7 +14,6 @@ import { VectorSelectionOverlay } from "./vector/selection-overlay.js";
 import { MapToolDirectory } from "./map-tool-directory.js";
 import { MapInteractionTools } from "./map-interaction-tools.js";
 import { PointInspectionView } from "./point-inspection-view.js";
-import { comparisonLabels } from "./comparison-labels.js";
 import { resolveVisitorControls, visitorInitialPanels, VISITOR_CONTROLS_VERSION } from "./visitor-controls.js";
 /**
  * Browser entry point and application composition root for EOLab.
@@ -789,7 +788,6 @@ async function initializeCatalog(
     /** @type {{key:string,label:string,hidden:boolean}|null} Named 1D subject and whether showing it can restore its histogram. */
     let inspectedRaster = null;
     const mapLayerStackView = new MapLayerStackView(document, {
-        formatNames: comparisonLabels,
         onCloseLayerDetails: () => catalogPaneControls.close(),
         onCurrentLayerChange: layer => {
             mapInteractionTools?.followCurrentLayer(layer.key);

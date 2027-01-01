@@ -1563,7 +1563,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .map-layer-group-name:focus { white-space: normal; overflow-wrap: anywhere; }
 .map-layer-group-heading button { display: block; margin-top: 4px; padding: 2px 0; border: 0; background: transparent; font: inherit; font-weight: 400; text-align: left; }
 .raster-layer-row.has-group-heading .map-layer-drag-handle { grid-row: 2; }
-.map-layer-context, #point-raster-results .point-reading-context {
+#point-raster-results .point-reading-context {
   grid-column: 1 / -1; grid-row: 1; justify-content: start;
   background: var(--surface-3); color: var(--text-2); padding: 4px 6px;
   font: 500 12px/16px var(--font-sans); overflow-wrap: anywhere;
@@ -1577,7 +1577,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   min-width: 0;
   padding: 1px 2px;
 }
-.map-layer-title .raster-layer-name, .map-layer-removal .raster-layer-name { padding: 0; font-size: 14px; line-height: 16px; }
+.map-layer-title .raster-layer-name, .map-layer-removal .raster-layer-name { font-size: 14px; line-height: 16px; }
 .map-layer-metadata {
   grid-column: 1 / -1; container: layer-metadata / inline-size;
   display: flex; flex-wrap: wrap; align-items: center; column-gap: 5px;
@@ -1782,13 +1782,13 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   .vector-field-calculator .fc-output-row { grid-row: 3; }
 }
 .raster-layer-name {
-  display: block; min-width: 0; max-width: 100%; padding: 2px 0; overflow: hidden;
+  display: block; min-width: 0; max-width: 100%; padding: 2px 0;
   border: 0; background: transparent; color: var(--text-1); cursor: pointer;
-  text-overflow: ellipsis; white-space: nowrap; text-align: left; font: 600 .82rem/1.25 var(--font-sans);
+  white-space: normal; overflow-wrap: anywhere; text-align: left; font: 600 .82rem/1.25 var(--font-sans);
 }
 .raster-layer-name:hover { color: var(--brand-hover); }
 .map-layer-role-badge {
-  grid-column: 3;
+  grid-column: -2;
   display: inline-block;
   margin-inline-start: 4px;
   min-width: 1.6em;
@@ -1916,7 +1916,10 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 }
 .map-layer-removal > [data-layer-action="undo-removal"] { gap: 3px; padding-inline: 5px; color: var(--brand-hover); font-size: 12px; font-weight: 600; }
 .map-layer-removal > [data-layer-action="undo-removal"] svg { width: 13px; height: 13px; }
-.map-layer-removal .raster-layer-name { contain: inline-size; color: var(--text-3); cursor: default; }
+.map-layer-removal .raster-layer-name {
+  contain: inline-size; padding: 0; color: var(--text-3); cursor: default;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .raster-layer-error { grid-column: 1 / -1; margin: 4px 0; font-size: var(--font-size-title); overflow-wrap: anywhere; }
 .temporal-layer-controls { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px; min-width: 0; }
 .temporal-layer-controls label { display: grid; gap: 3px; min-width: 0; color: var(--text-2); font-size: var(--font-size-support); }
@@ -1937,7 +1940,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 }
 .map-layer-legend[hidden] { display: none; }
 #raster-layer-list .map-layer-title:has(> .map-layer-legend-trigger) {
-  grid-template-columns: auto minmax(0,1fr) auto auto;
+  grid-template-columns: auto minmax(0,1fr) auto var(--layer-badge-column, auto);
 }
 .map-layer-legend-trigger {
   display: grid; place-items: center; min-height: var(--layer-action-height); min-width: 22px;
@@ -9006,12 +9009,13 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app #eomap-map-layers-body { margin-inline: -10px; padding-inline: 10px; }
 @media (pointer: fine) {
   #raster-layer-list .raster-layer-row > :is(.map-layer-drag-handle,.layer-eye) { min-height: 0; height: var(--layer-action-height); }
-  #raster-layer-list .map-layer-title > .secondary-button { position: absolute; right: 51px; background: var(--surface-2); }
   #raster-layer-list .map-layer-title:not(:hover) > .secondary-button:not(:focus-visible) { opacity: 0; }
   #raster-layer-list .raster-layer-row.is-hidden:not(.is-current,.is-selected,.is-inspected) { background: var(--surface-2); }
   #raster-layer-list .raster-layer-row:not(.is-current,.is-selected,.is-inspected):hover { background: var(--surface-hover); }
-  #raster-layer-list .map-layer-title { grid-template-columns: minmax(0,1fr) auto auto; }
-  #raster-layer-list .raster-layer-name { width: 100%; height: var(--layer-action-height); }
+  /* Keep raster names stationary when the histogram link appears or changes axis. */
+  .map-layer-title[data-layer-kind="raster"] { --layer-badge-column: minmax(var(--layer-action-height), max-content); }
+  #raster-layer-list .map-layer-title { grid-template-columns: minmax(0,1fr) auto var(--layer-badge-column, auto); }
+  #raster-layer-list .raster-layer-name { width: 100%; min-height: var(--layer-action-height); }
   #raster-layer-list .raster-layer-row.is-hidden .raster-layer-name { color: var(--text-3); }
 }
 #app #map-inspection { --histogram-surface: var(--surface-2); }
@@ -9169,8 +9173,10 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .histogram-marker b { font: 700 11px/1 var(--font-sans); }
 .histogram-marker b:empty { display: none; }
 .map-layer-title > .histogram-marker {
-  grid-column: 3;
+  grid-column: -2;
   grid-row: 1;
+  gap: 0;
+  padding: 0;
   min-width: var(--layer-action-height);
   height: var(--layer-action-height);
   border: 0;
@@ -9186,10 +9192,6 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   color: var(--surface-2);
 }
 .map-layer-title:has(.histogram-marker) .map-layer-role-badge { display: none; }
-@media (pointer: fine) {
-  #raster-layer-list .map-layer-title:has(.histogram-marker) { position: relative; }
-  #raster-layer-list .map-layer-title:has(.histogram-marker) > .secondary-button { grid-column: 1 / 2; right: 0; }
-}
 :is(.raster-histogram-summary-name, #paired-distributions h3) > .histogram-marker { margin-inline-end: 4px; }
 #raster-histogram-list .is-histogram-current .raster-histogram-summary-name {
   color: var(--brand-press);

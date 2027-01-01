@@ -29,6 +29,11 @@ test("point comparison matches each value to both label differences and offers e
     page.setRasterSample({position: {longitude: 2, latitude: 3}, samples: climate});
     assert.equal(results.children[0].textContent, projection);
     assert.deepEqual(results.children.slice(1).map(row => row.children[0].textContent), ["Dangerous heat", "Hottest day"]);
+    const custom = ["Annual temperature during  season in Brazil", "Annual temperature during wet season in Brazil"];
+    page.setRasterSample({position: {longitude: 2, latitude: 3},
+        samples: climate.map((sample, index) => ({...sample, label: custom[index]}))});
+    assert.deepEqual(results.children.map(row => row.children[0].textContent), custom);
+    page.setRasterSample({position: {longitude: 2, latitude: 3}, samples: climate});
     precision.click();
     assert.deepEqual(results.children.map(row => row.children[0].textContent), climate.map(sample => sample.label));
     page.clear();
