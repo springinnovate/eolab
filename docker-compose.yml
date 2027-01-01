@@ -161,8 +161,9 @@ services:
         max-size: 10m
         max-file: "3"
 
-  # One worker per deployment. Workers sharing a mirror lock it for each transfer.
+  # NAS-only sites omit this service. Workers sharing a mirror lock it for each transfer.
   local-data-worker:
+    profiles: [local-data]
     build:
       context: .
       dockerfile: Dockerfile.app

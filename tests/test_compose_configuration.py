@@ -102,8 +102,11 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
 
 
 def test_local_data_has_one_writer_and_read_only_app_and_geoserver() -> None:
-    """Give only the copy worker write access and the optional bandwidth limit."""
+    """Start the sole cache writer only with the local-data profile."""
     services = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))["services"]
+    worker = services["local-data-worker"]
+    assert worker.get("profiles") == ["local-data"]
+    assert worker["restart"] == "on-failure"
     source = "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data"
     assert {
         name: volume
@@ -135,6 +138,7 @@ def test_local_data_has_one_writer_and_read_only_app_and_geoserver() -> None:
         )
     ]
     example = ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines()
+    assert "COMPOSE_PROFILES=${EOLAB_LOCAL_DATA_PATH:+local-data}" in example
     assert "EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC=" in example
 
 
