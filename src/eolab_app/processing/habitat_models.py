@@ -78,10 +78,11 @@ class HabitatSchema(BaseModel):
 
 
 class NamedHabitatRaster(HabitatSchema):
-    """A selected raster and the variable name used in fitting and diagnostics."""
+    """A named raster variable and its one-based source band, such as season two."""
 
     name: Annotated[str, Field(min_length=1)]
     source: RasterSourceReference
+    band: PositiveInteger = Field(default=1, exclude_if=lambda value: value == 1)
 
 
 class HabitatRasterStack(HabitatSchema):
@@ -90,10 +91,15 @@ class HabitatRasterStack(HabitatSchema):
     Names are unique across both roles. Inputs are prepared on the model's fixed
     grid before sampling and fitting. predictorWeights maps continuous variable
     names to positive distance multipliers. Omitted weights are one.
+    assessmentYear records a regional Catalog selection. Each exact source and
+    band remains authoritative, including static or multi-year observations.
     """
 
     predictors: Annotated[tuple[NamedHabitatRaster, ...], Field(min_length=1)]
     responses: Annotated[tuple[NamedHabitatRaster, ...], Field(min_length=1)]
+    assessmentYear: Annotated[int, Field(strict=True, ge=2000, le=2026)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     categoricalPredictor: str | None = None
     predictorWeights: dict[str, PositiveNumber] = Field(
         default_factory=dict, exclude_if=lambda weights: not weights
@@ -345,6 +351,24 @@ class HabitatRequest(HabitatSchema):
     catalogSelection: ModelVectorSelection | None = None
     polygonArea: PolygonAreaReference | None = None
     wholeRaster: Literal[True] | None = None
+
+    def get_raster_bands(self) -> dict[str, int]:
+        """Identify the source band for preparation and the saved run record.
+
+        Returns:
+            One-based band by raster role. Reference and output masks always use
+            the first band and need no override.
+        """
+        if not isinstance(self.stack, HabitatRasterStack):
+            return {}
+        return {
+            f"{role}_{index}": layer.band
+            for role, layers in (
+                ("predictor", self.stack.predictors),
+                ("response", self.stack.responses),
+            )
+            for index, layer in enumerate(layers)
+        }
 
     def get_raster_sources(self) -> dict[str, RasterSourceReference]:
         """Return all selected rasters under their preparation and retention roles.

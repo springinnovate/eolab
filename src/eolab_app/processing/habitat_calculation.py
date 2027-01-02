@@ -656,6 +656,7 @@ def calculate_habitat(
                     grid,
                     settings.output_grid.origin,
                     directory,
+                    band_indexes=request.get_raster_bands(),
                     on_band=lambda completed, total: progress.report(
                         "opening_habitat_inputs", completed, total, "rasters"
                     ),

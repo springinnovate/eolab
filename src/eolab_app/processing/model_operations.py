@@ -233,6 +233,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         primary_raster_band: Whether the calculation reads band one or all
             bands of the primary GeoTIFF, as recorded in Run YAML.
         extra_sources: Named raster files or exact observations to authorize for the run.
+        extra_source_bands: One-based band by additional source for run provenance.
         training_rasters: Original rasters used to build a reusable fitted model.
         execution_inputs: Resolve ephemeral native arguments from the stored plan.
             Operations without a primary source supply a callback accepting None;
@@ -308,6 +309,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     training_rasters: Callable[[Request], tuple[RasterSourceReference, ...]] | None = (
         None
     )
+    extra_source_bands: Callable[[Request], dict[str, int]] | None = None
     extra_sources: (
         Callable[
             [Request | Queued | Prepared], Mapping[str, RasterAnalysisSourceReference]
@@ -711,6 +713,7 @@ OPERATIONS = MappingProxyType(
                 outcome=raster.describe_raster_outcome,
                 primary_input=None,
                 extra_sources=habitat.get_habitat_raster_sources,
+                extra_source_bands=HabitatRequest.get_raster_bands,
                 training_rasters=lambda request: tuple(
                     source
                     for role, source in habitat.get_habitat_raster_sources(

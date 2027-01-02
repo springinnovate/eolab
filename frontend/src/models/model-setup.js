@@ -35,6 +35,7 @@ import { habitatSetup } from "./habitat-setup.js";
 /** Transport and notifications supplied to one model-owned async session.
  * @typedef {Object} ModelSetupDependencies
  * @property {Object} api Existing Processing API transport; the integration selects its own endpoints.
+ * @property {(ids:string[],signal:AbortSignal)=>Promise<Object[]>} [findCatalogRasters] Resolve published descriptors to choices with exact source identities, bands and analysis restrictions.
  * @property {(source:Object,signal?:AbortSignal)=>Promise<Object>} getCatalogItem Read exact Catalog metadata for display.
  * @property {(selection:Object,signal:AbortSignal)=>Promise<void>} addAreaToMap Show the selected Catalog polygons in Map layers and zoom to their bounds. Rejects if display fails. Aborting cancels unfinished work.
  * @property {()=>void} render Request a render while this draft is current.

@@ -1,5 +1,6 @@
 /** Own Habitat setup choices, coverage policy and request lifetime. */
 import { needsSourceLayerForSelection, vectorSelectionsEqual } from "../selected-area.js";
+import { habitatRows, regionalVariables, regionalYears, resolveRegionalVariables } from "./habitat-catalog.js";
 import { HabitatInputMapPicker } from "./habitat-input-map-picker.js";
 import { habitatBandChoices, HabitatStackView } from "./habitat-stack-view.js";
 import { describePreparationAreas, HabitatPreparationSelectionView } from "./habitat-preparation-selection-view.js";
@@ -21,9 +22,9 @@ function getRasterResamplingStates(draft) {
     for (const [argument, binding] of Object.entries(step.inputs)) {
         if (!binding.input) continue;
         const definition = draft.model.inputs[binding.input], state = draft.inputs[binding.input];
-        if (definition.type === "habitat_stack" && state.kind === "manual") {
+        if (definition.type === "habitat_stack" && state.kind !== "earthEngine") {
             for (const [role, prefix] of [["predictors", "predictor"], ["responses", "response"]]) {
-                state[role].forEach((row, index) => {
+                habitatRows(state, role).forEach((row, index) => {
                     if (row.raster) sources.push({key: `${prefix}_${index}`, state: row});
                 });
             }
@@ -34,6 +35,15 @@ function getRasterResamplingStates(draft) {
         }
     }
     return sources;
+}
+
+/** Identify a setup that uses the administrator's list of Catalog areas.
+ * @param {Object} draft Model draft with named inputs.
+ * @return {boolean} Whether the selected input mode uses a configured area.
+ */
+function usesConfiguredArea(draft) {
+    const name = Object.keys(draft.model.inputs).find(key => draft.model.inputs[key].type === "habitat_stack");
+    return ["catalog", "earthEngine"].includes(draft.inputs[name]?.kind);
 }
 
 /** Find the active Earth Engine stack in this model's editable inputs.
@@ -57,11 +67,14 @@ export function captureHabitatPreparationSelection(draft) {
     const state = draft.setupState;
     if (state.loading || !state.loaded) throw new Error(state.error || "Loading analysis areas…");
     if (state.error) throw new Error(state.error);
-    if (!state.selections.length) throw new Error("No areas have prepared inputs. Ask an administrator to prepare an area.");
+    const prepared = getHabitatEarthEngineInput(draft);
+    if (!state.selections.length) throw new Error(prepared ? "No areas have prepared inputs. Ask an administrator to prepare an area." :
+        "No analysis areas are configured. Ask an administrator to add one.");
     const selection = state.selections.find(value => vectorSelectionsEqual(value, state.selectedSelection));
     if (!selection) throw new Error(state.unavailable
         ? "The original area is unavailable. Choose another area."
-        : "Choose an area with prepared inputs.");
+        : prepared ? "Choose an area with prepared inputs." : "Choose an analysis area.");
+    if (!prepared) return {kind: "catalogSelection", selection: structuredClone(selection)};
     if (state.coverageError) throw new Error(state.coverageError);
     if (state.coverageLoading || !state.coverage) throw new Error("Checking prepared inputs…");
     if (state.coverage.missingTiles) throw new Error(`The selected inputs are missing for ${state.coverage.missingTiles} of ${state.coverage.requiredTiles} tiles. Ask an administrator to prepare the missing inputs.`);
@@ -106,15 +119,32 @@ export function captureHabitatStack(state, sources, captureRaster) {
         return {kind: "earthEngine", year: state.year, ...selected,
             ...captureDistanceWeights(selected.predictorBands.map(id => [id, state.predictorWeights[id]]))};
     }
-    if (!state.predictors.length || !state.responses.length) throw new Error("Choose at least one predictor and one observed response.");
-    const names = [...state.predictors, ...state.responses].map(row => row.name.trim());
+    const regional = state.kind === "catalog";
+    if (regional) {
+        if (state.regionalError) throw new Error(state.regionalError);
+        if (state.regionalLoading || !state.regionalRows) throw new Error("Loading Catalog rasters…");
+        const invalid = state.regionalRows.find(row => row.selected && row.problem);
+        if (invalid) throw new Error(`${invalid.label} · ${invalid.problem}`);
+    }
+    const predictors = habitatRows(state, "predictors"), responses = habitatRows(state, "responses");
+    if (!predictors.length || !responses.length) throw new Error("Choose at least one predictor and one observed response.");
+    const names = [...predictors, ...responses].map(row => row.name.trim());
     if (names.some(name => !name)) throw new Error("Name each predictor and observed response.");
     if (new Set(names).size !== names.length) throw new Error("Give each predictor and observed response a different name.");
     const categoricalPredictor = state.categoricalPredictor.trim() || null;
     if (categoricalPredictor && !state.predictors.some(row => row.name.trim() === categoricalPredictor)) throw new Error("Choose the categorical predictor.");
-    return {...captureDistanceWeights(state.predictors.filter(row => row.name.trim() !== categoricalPredictor)
-        .map(row => [row.name.trim(), row.weight])), predictors: state.predictors.map(row => ({name: row.name.trim(), source: captureRaster(row.raster, sources)})),
-        responses: state.responses.map(row => ({name: row.name.trim(), source: captureRaster(row.raster, sources)})), categoricalPredictor};
+    const choices = regional ? state.regionalRows.filter(row => row.selected).map(row => row.raster) : [];
+    /** Capture the primary Catalog asset or an ordinary user-selected layer.
+     * @param {Object} row Validated row from the corresponding source picker.
+     * @return {Object} Named, path-free raster identity with a one-based band.
+     * @throws {Error} If the selected source cannot be used for analysis.
+     */
+    const capture = row => ({name: row.name.trim(), source: captureRaster(row.raster, row.descriptorId ? choices : sources),
+        ...(row.band > 1 && {band: row.band})});
+    return {...(regional && {assessmentYear: state.regionalYear}),
+        ...captureDistanceWeights(predictors.filter(row => row.name.trim() !== categoricalPredictor)
+            .map(row => [row.name.trim(), row.weight])),
+        predictors: predictors.map(capture), responses: responses.map(capture), categoricalPredictor};
 }
 
 /** Load and validate Habitat setup for one draft without accessing its shared controller. */
@@ -124,12 +154,13 @@ class HabitatSetupSession {
      * @param {import("./model-setup.js").ModelSetupDependencies} dependencies Explicit transport and UI callbacks.
      * @param {Object} dependencies.api Processing transport for Habitat metadata and coverage.
      * @param {(selection:Object,signal:AbortSignal)=>Promise<Object>} dependencies.getCatalogItem Read display metadata for an exact Item.
+     * @param {import("./model-setup.js").ModelSetupDependencies["findCatalogRasters"]} [dependencies.findCatalogRasters] Look up published regional sources for a year.
      * @param {import("./model-setup.js").ModelSetupDependencies["addAreaToMap"]} dependencies.addAreaToMap Add the selected Catalog polygons to Map layers and zoom to them.
      * @param {()=>void} dependencies.render Notify the host that draft presentation changed.
      * @param {()=>void} dependencies.closeInputEditor Close an active editor before mode changes.
      */
-    constructor(draft, {api, getCatalogItem, addAreaToMap, render, closeInputEditor}) {
-        Object.assign(this, {draft, api, getCatalogItem, addAreaToMap, render, closeInputEditor});
+    constructor(draft, {api, getCatalogItem, findCatalogRasters, addAreaToMap, render, closeInputEditor}) {
+        Object.assign(this, {draft, api, getCatalogItem, findCatalogRasters, addAreaToMap, render, closeInputEditor});
         this.disposed = false;
     }
 
@@ -138,7 +169,42 @@ class HabitatSetupSession {
      */
     async start() {
         const name = Object.keys(this.draft.model.inputs).find(key => this.draft.model.inputs[key].type === "habitat_stack");
-        await Promise.all([this.loadOptions(this.draft, name), this.loadSelections(this.draft)]);
+        const input = this.draft.inputs[name];
+        input.supportsRegional = Boolean(this.findCatalogRasters);
+        if (input.supportsRegional && !this.draft.setupState.restored)
+            Object.assign(input, {kind: "catalog", predictors: [], responses: []});
+        const options = input.kind === "catalog" ? this.loadRegional(input) :
+            input.kind === "earthEngine" ? this.loadOptions(this.draft, name) : null;
+        await Promise.all([options, this.loadSelections(this.draft)]);
+    }
+
+    /** Resolve just the selected year's descriptors without consulting the prepared tile cache.
+     * @param {Object} input Stack on the current draft. A retry retains the exact previous choices.
+     * @return {Promise<void>} Completion after displaying choices or actionable lookup errors.
+     */
+    async loadRegional(input) {
+        this.regionalAbort?.abort();
+        const abort = new AbortController();
+        this.regionalAbort = abort;
+        const year = input.regionalYear;
+        input.regionalLoading = true;
+        input.regionalError = "";
+        this.render();
+        try {
+            if (!regionalYears.includes(year)) throw new Error("Choose a listed assessment year.");
+            const variables = regionalVariables(year);
+            const ids = [...new Set(variables.map(row => row.descriptorId))];
+            const rasters = await this.findCatalogRasters(ids, abort.signal);
+            if (abort.signal.aborted) return;
+            input.regionalRows = resolveRegionalVariables(variables, rasters, input.regionalRows);
+        } catch (error) {
+            if (!abort.signal.aborted) input.regionalError = `Could not load Catalog rasters for ${year}. ${error.message}`;
+        } finally {
+            if (!abort.signal.aborted) {
+                input.regionalLoading = false;
+                this.render();
+            }
+        }
     }
 
     /** Apply Habitat's mode/year dependencies after the host edits one input.
@@ -153,8 +219,13 @@ class HabitatSetupSession {
                 if (definition.type === "summary_area" && this.draft.inputs[key].filterEditing) this.closeInputEditor();
             }
             this.cancelPreparationReads();
-            if (change.kind === "earthEngine" && !this.draft.setupState.loaded) void this.loadSelections(this.draft);
+            this.regionalAbort?.abort();
+            if (change.kind === "earthEngine" && !this.draft.inputs[name].configuration && !this.draft.inputs[name].error) void this.loadOptions(this.draft, name);
+            if (usesConfiguredArea(this.draft) && !this.draft.setupState.loaded) void this.loadSelections(this.draft);
         }
+        const stack = this.draft.inputs[name];
+        if (change.regionalYear !== undefined) stack.regionalRows = null;
+        if (change.kind === "catalog" || change.regionalYear !== undefined) void this.loadRegional(stack);
         void this.refreshCoverage();
     }
 
@@ -164,7 +235,14 @@ class HabitatSetupSession {
      * @return {Promise<void>|void} Completion for reads, or immediate selection change.
      */
     action(action, value) {
-        if (action === "refresh-options") return this.loadOptions(this.draft, value);
+        if (action === "refresh-options") {
+            const stack = this.draft.inputs[value];
+            if (stack.kind === "catalog") {
+                if (!this.draft.setupState.loaded) void this.loadSelections(this.draft);
+                return this.loadRegional(stack);
+            }
+            return this.loadOptions(this.draft, value);
+        }
         if (action === "select-preparation") return this.chooseSelection(value);
         if (action === "add-area-to-map") return this.addSelectedAreaToMap();
     }
@@ -175,6 +253,7 @@ class HabitatSetupSession {
     dispose() {
         this.disposed = true;
         this.optionsAbort?.abort();
+        this.regionalAbort?.abort();
         this.cancelPreparationReads();
     }
 
@@ -226,13 +305,13 @@ class HabitatSetupSession {
      * @return {Promise<void>} Completion after selections and selected-year coverage settle.
      */
     async loadSelections(draft) {
-        if (!draft || this.disposed || !getHabitatEarthEngineInput(draft)) return;
+        if (!draft || this.disposed || !usesConfiguredArea(draft)) return;
         this.selectionsAbort?.abort(); this.coverageAbort?.abort();
         this.coverageKey = null;
         const abort = new AbortController(); this.selectionsAbort = abort;
         const state = draft.setupState;
         Object.assign(state, {loading: true, error: "", coverage: null, coverageLoading: false, coverageError: ""});
-        const isCurrent = () => !abort.signal.aborted && !this.disposed && Boolean(getHabitatEarthEngineInput(draft));
+        const isCurrent = () => !abort.signal.aborted && !this.disposed && usesConfiguredArea(draft);
         this.render();
         try {
             const {selections} = await this.api.getHabitatPreparationSelections(abort.signal);
@@ -280,9 +359,10 @@ class HabitatSetupSession {
      */
     chooseSelection(selection) {
         const draft = this.draft;
-        if (!draft || !getHabitatEarthEngineInput(draft)) return;
+        if (!draft || !usesConfiguredArea(draft)) return;
         this.cancelMapAddition();
         Object.assign(draft.setupState, {selectedSelection: selection, restoreSelection: null, unavailable: false});
+        if (!getHabitatEarthEngineInput(draft)) this.render();
         void this.refreshCoverage();
     }
 
@@ -384,7 +464,7 @@ function createState(model, inputs, context, {viewportArea}) {
 function createInput(definition) {
     if (definition.type === "raster_preparation") return {};
     if (definition.type !== "habitat_stack") return undefined;
-    return {kind: "earthEngine", year: null, configuration: null, loading: false, error: "", predictorBands: null, responseBands: null, predictorWeights: {},
+    return {kind: "earthEngine", regionalYear: 2025, regionalRows: null, year: null, configuration: null, loading: false, error: "", predictorBands: null, responseBands: null, predictorWeights: {},
         predictors: [{name: "predictor_1", raster: null, resampling: "nearest"}], responses: [{name: "response_1", raster: null, resampling: "nearest"}], categoricalPredictor: ""};
 }
 
@@ -402,7 +482,7 @@ function captureInput(draft, name, {captureRaster}) {
         return {resampling: Object.fromEntries(getRasterResamplingStates(draft).map(source =>
             [source.key, source.key === "reference_mask" ? "nearest" : source.state.resampling]))};
     if (definition.type === "habitat_stack") return captureHabitatStack(draft.inputs[name], draft.sources, captureRaster);
-    if (definition.type === "summary_area" && getHabitatEarthEngineInput(draft)) return captureHabitatPreparationSelection(draft);
+    if (definition.type === "summary_area" && usesConfiguredArea(draft)) return captureHabitatPreparationSelection(draft);
     return undefined;
 }
 
@@ -416,15 +496,24 @@ function restoreInput(draft, name, value) {
     if (draft.model.inputs[name].type === "raster_preparation") return true;
     if (draft.model.inputs[name].type !== "habitat_stack") return false;
     const input = draft.inputs[name];
+    draft.setupState.restored = true;
     if (value.kind === "earthEngine") Object.assign(input, {kind: value.kind, year: value.year,
         predictorWeights: {...value.predictorWeights},
         predictorBands: value.predictorBands ?? (value.predictorDatasets ? [] : null),
         responseBands: value.responseBands ?? (value.responseDatasets ? [] : null)});
-    else Object.assign(input, {kind: "manual",
-        predictors: value.predictors.map(row => ({name: row.name, raster: structuredClone(row.source),
-            weight: Object.hasOwn(value.predictorWeights ?? {}, row.name) ? value.predictorWeights[row.name] : 1})),
-        responses: value.responses.map(row => ({name: row.name, raster: structuredClone(row.source)})),
-        categoricalPredictor: value.categoricalPredictor ?? ""});
+    else {
+        const regional = value.assessmentYear !== undefined;
+        const variables = regional ? regionalVariables(value.assessmentYear) : [];
+        Object.assign(input, {kind: regional ? "catalog" : "manual", regionalYear: value.assessmentYear ?? input.regionalYear,
+            regionalRows: regional ? [] : null, predictors: [], responses: [], categoricalPredictor: value.categoricalPredictor ?? ""});
+        for (const role of ["predictors", "responses"]) for (const row of value[role]) {
+            const variable = variables.find(candidate => candidate.name === row.name && candidate.role === role);
+            const restored = {name: row.name, raster: structuredClone(row.source), band: row.band ?? 1,
+                weight: value.predictorWeights?.[row.name] ?? 1};
+            if (variable) input.regionalRows.push({...variable, ...restored, selected: true});
+            else input[role].push(restored);
+        }
+    }
     return true;
 }
 
@@ -438,7 +527,7 @@ function restoreState(draft, inputs) {
     const preparationName = Object.keys(draft.model.inputs).find(name => draft.model.inputs[name].type === "raster_preparation");
     for (const source of getRasterResamplingStates(draft))
         source.state.resampling = source.key === "reference_mask" ? "nearest" : inputs[preparationName].resampling[source.key];
-    if (!getHabitatEarthEngineInput(draft)) return;
+    if (!usesConfiguredArea(draft)) return;
     const name = Object.keys(draft.model.inputs).find(key => draft.model.inputs[key].type === "summary_area");
     const area = inputs[name];
     draft.setupState.restoreSelection = area.kind === "catalogSelection" ? structuredClone(area.selection) : null;
@@ -541,6 +630,7 @@ function buildInput(ui, handlers, name, definition, draft) {
     if (definition.type === "raster_preparation") return {renderModelInput: () => true};
     if (definition.type === "habitat_stack") {
         const controls = new HabitatStackView({...ui,
+            methods: Object.entries(RESAMPLING_LABELS).map(([value, label]) => ({value, label})),
             buildRasterInput: (fields, id, input, onChange, onResampling) => buildRasterInput(ui, fields, id, input, onChange, onResampling),
             renderRasterInput: (raster, input, value, state) => renderRasterInput(ui, raster, input, value, state),
             captureStack: (value, sources) => captureHabitatStack(value, sources, ui.captureRaster)}, {onInput: handlers.onInput,
@@ -576,12 +666,12 @@ function buildInput(ui, handlers, name, definition, draft) {
     }, name, definition.label);
     ui.append(controls.preparationSelection.root);
     controls.renderModelInput = (value, state) => {
-        const prepared = Boolean(getHabitatEarthEngineInput(value));
+        const prepared = usesConfiguredArea(value);
         controls.group.hidden = prepared;
         controls.source.disabled = prepared;
         controls.preparationSelection.root.hidden = !prepared;
         controls.preparationSelection.source.disabled = !prepared;
-        return prepared ? controls.preparationSelection.render(value)
+        return prepared ? controls.preparationSelection.render(value, Boolean(getHabitatEarthEngineInput(value)))
             : ui.renderSpatialInput(controls, definition, value.inputs[name], state);
     };
     return controls;
@@ -615,7 +705,7 @@ function buildRunInputMap(ui) {
  */
 function getOutputBandLabels(draft) {
     const stack = draft.inputs[draft.model.steps[0].inputs.stack.input];
-    if (stack.kind === "manual") return stack.responses.map(row => row.name.trim() || "Unnamed response");
+    if (stack.kind !== "earthEngine") return habitatRows(stack, "responses").map(row => row.name.trim() || "Unnamed response");
     return stack.configuration?.bands.response.filter(band => stack.responseBands.includes(band.id)).map(band => band.label) ?? [];
 }
 

@@ -62,9 +62,10 @@ export class HabitatPreparationSelectionView {
      * Preserve full titles without repeating an already named trailing layer.
      * Option indexes belong only to this DOM list; the controller receives the descriptor.
      * @param {Object} draft Habitat draft with selections, optional Catalog titles and coverage.
-     * @return {boolean} Whether the selected area has a current coverage check and can be submitted.
+     * @param {boolean} prepared Whether the area requires a prepared tile check.
+     * @return {boolean} Whether the selected area can be submitted.
      */
-    render(draft) {
+    render(draft, prepared) {
         const value = draft.setupState;
         this.selections = value.selections;
         const selectedIndex = value.selections.findIndex(selection => vectorSelectionsEqual(selection, value.selectedSelection));
@@ -86,7 +87,7 @@ export class HabitatPreparationSelectionView {
         let error = "";
         try { this.captureSelection(draft); } catch (problem) { error = problem.message; }
 
-        this.status.textContent = error || "All required inputs are available.";
+        this.status.textContent = error || (prepared ? "All required inputs are available." : "The model will use the selected area. Raster coverage varies by product.");
         return !error;
     }
 }

@@ -58,7 +58,7 @@ export function getModelRasterFields(draft) {
             fields.push({state, field: "raster", optional: definition.type === "optional_raster"});
         } else if (["mask_source", "habitat_references"].includes(definition.type) && state.areaMode === "raster") {
             fields.push({state, field: "maskRaster", optional: false});
-        } else if (definition.type === "habitat_stack" && state.kind === "manual") {
+        } else if (definition.type === "habitat_stack" && state.kind !== "earthEngine") {
             for (const row of [...state.predictors, ...state.responses]) fields.push({state: row, field: "raster", optional: false});
         }
     }

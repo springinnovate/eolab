@@ -1137,11 +1137,32 @@ export class CatalogSearchClient {
      * @throws {Error} If the Catalog request fails or the lookup is abandoned.
      */
     async findRasterTitles(titles, signal) {
-        if (!titles.length) return [];
-        const filters = titles.map(title => ({op: "=", args: [{property: "title"}, title]}));
+        return this.#findRasters("title", titles, signal);
+    }
+
+    /** Find every mounted Item matching a published sidecar ID, including duplicates.
+     * @param {string[]} ids Exact descriptors to resolve to current Catalog identities.
+     * @param {AbortSignal} signal Cancels superseded year and draft lookups.
+     * @return {Promise<Object[]>} Matching Items across all result pages.
+     * @throws {Error} If the request fails or is superseded.
+     */
+    async findRasterDescriptors(ids, signal) {
+        return this.#findRasters("eolab:descriptor_id", ids, signal);
+    }
+
+    /** Retrieve exact property matches without dropping ambiguous results.
+     * @param {string} property Catalog property to match.
+     * @param {string[]} values Requested values in one CQL2 search.
+     * @param {AbortSignal} signal Caller lifetime for every page.
+     * @return {Promise<Object[]>} All matching mounted GeoTIFFs.
+     * @throws {Error} If a request fails or the lookup is abandoned.
+     */
+    async #findRasters(property, values, signal) {
+        if (!values.length) return [];
+        const filters = values.map(value => ({op: "=", args: [{property}, value]}));
         const items = [];
         let link = {href: `${this.catalogUrl}/search`, method: "POST", body: {
-            collections: [MOUNTED_GEOTIFF_COLLECTION_ID], limit: titles.length,
+            collections: [MOUNTED_GEOTIFF_COLLECTION_ID], limit: values.length,
             "filter-lang": "cql2-json", filter: filters.length === 1 ? filters[0] : {op: "or", args: filters},
         }};
         while (link) {

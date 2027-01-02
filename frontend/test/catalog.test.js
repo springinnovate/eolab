@@ -454,6 +454,16 @@ test("Catalog raster title lookup uses exact titles and includes later matches",
   assert.equal(requests[1].url, "/stac/search?token=next");
 });
 
+test("regional inputs resolve published descriptor IDs independently of display titles", async () => {
+  const client = new CatalogSearchClient("/stac", async (_url, options) => {
+    const query = JSON.parse(options.body);
+    assert.deepEqual(query.collections, ["eolab-mounted-geotiffs"]);
+    assert.deepEqual(query.filter, {op: "=", args: [{property: "eolab:descriptor_id"}, "hansen-canopy-2020"]});
+    return itemCollectionResponse({...emptyItemCollection, numberMatched: 1, features: [{id: "mounted-item"}]});
+  });
+  assert.deepEqual(await client.findRasterDescriptors(["hansen-canopy-2020"], new AbortController().signal), [{id: "mounted-item"}]);
+});
+
 test("CatalogSearchClient follows the provider pagination contract", async () => {
   let capturedRequest;
   const client = new CatalogSearchClient(

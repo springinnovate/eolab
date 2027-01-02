@@ -690,7 +690,7 @@ class ResolvedModelSource(ModelSchema):
     sourceSignature: Digest
     sha256: Digest | None = None
     bytes: Annotated[int, Field(gt=0)] | None = None
-    band: Literal[1, "all"]
+    band: Annotated[int, Field(strict=True, gt=0)] | Literal["all"]
 
 
 class ResolvedTemporalModelSource(ModelSchema):

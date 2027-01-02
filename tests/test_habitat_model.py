@@ -309,6 +309,10 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
         "assessment": np.where(columns < 22, 1, 2),
     }
     grid = from_origin(0, 8000, 500, 500)
+    response_bands = {
+        "productivity": 2 if reference_kind == "vector" else 1,
+        "canopy": 1,
+    }
     aoi = box(50, 50, 11950, 7950).difference(box(3000, 1000, 5000, 2500))
     outside = geometry_mask([mapping(aoi)], (16, 24), grid)
     paths = {name: tmp_path / f"{name}.tif" for name in values}
@@ -351,7 +355,7 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
             paths[name],
             "w",
             driver="GTiff",
-            count=1,
+            count=response_bands.get(name, 1),
             width=data.shape[1],
             height=data.shape[0],
             dtype=source_dtype,
@@ -361,7 +365,9 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
                 -9999 if name == "references" and reference_kind == "raster" else None
             ),
         ) as destination:
-            destination.write(data.astype(source_dtype), 1)
+            if destination.count == 2:
+                destination.write(np.full_like(data, -5), 1)
+            destination.write(data.astype(source_dtype), destination.count)
             if name == "references" and reference_kind == "raster":
                 valid = np.full(data.shape, 255, dtype="uint8")
                 valid[3:, 4] = 0
@@ -418,7 +424,11 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
                 for name in ("environment", "habitat_type")
             ],
             "responses": [
-                {"name": name, "source": sources[name]}
+                {
+                    "name": name,
+                    "source": sources[name],
+                    "band": response_bands[name],
+                }
                 for name in ("productivity", "canopy")
             ],
             "categoricalPredictor": "habitat_type",
@@ -1039,7 +1049,8 @@ def test_habitat_exports_private_predictor_source(
         inputs={
             "stack": {
                 "predictors": [{"name": "environment", "source": private}],
-                "responses": [{"name": "condition", "source": catalog}],
+                "responses": [{"name": "condition", "source": catalog, "band": 2}],
+                "assessmentYear": 2025,
                 "categoricalPredictor": "environment",
             },
             "area": {"kind": "wholeRaster"},
@@ -1067,6 +1078,7 @@ def test_habitat_exports_private_predictor_source(
             name: file if name == "predictor_0" else (1, 2, 3, 4)
             for name in operation.extra_sources(calculation)
         },
+        operation.extra_source_bands(calculation),
     )
     document = RunDocument.model_validate(
         parse_yaml(
@@ -1087,6 +1099,8 @@ def test_habitat_exports_private_predictor_source(
     assert document.invocation.inputs["stack"]["predictors"][0]["source"] == private
     assert document.invocation.inputs["preparation"] == request.inputs["preparation"]
     assert document.execution.sources == {}
+    assert document.execution.additionalSources["response_0"].band == 2
+    assert document.invocation.inputs["stack"]["assessmentYear"] == 2025
     assert document.execution.additionalSources["predictor_0"].sha256 == file.sha256
     assert document.execution.additionalSources["predictor_0"].bytes == file.size
 
