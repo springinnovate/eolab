@@ -34,6 +34,11 @@ VECTOR_STYLE_PATHS = {
 SCAN_SOURCE_URL_CHECK_NAME = "eolab-scan-source"
 MOUNTED_SOURCE_URL_PATTERN = (
     r"^file:///(?:scan-source/.*|local-data/geotiffs/([a-f0-9]{2})/\1[a-f0-9]{62}\.tif|"
+    # Grouped rasters keep their original filename and observations can be
+    # nested. Path.as_uri() escapes spaces, but never dots or path separators.
+    r"local-data/datasets/([a-f0-9]{2})/\2[a-f0-9]{62}/"
+    r"(?!.*%(?i:00|2e|2f|5c))(?:(?!\.{1,2}/)[A-Za-z0-9._~%-]+/)*"
+    r"[A-Za-z0-9._~%-]+\.(?i:tif|tiff)|"
     r"processing-data/results/[a-f0-9]{32}/"
     r"[A-Za-z0-9][A-Za-z0-9_.-]*\.(?i:tif|tiff)|"
     r"vector-uploads/\.raster-pins/[a-f0-9]{32}/data\.tif|"
