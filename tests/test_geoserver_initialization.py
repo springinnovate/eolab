@@ -349,9 +349,12 @@ def test_source_url_rule_allows_published_rasters_only_on_expected_mounts() -> N
     owner_hash = "b" * 64
     upload_id = "b54feddf-6b3c-47ef-9846-d9b45e79ed38"
     upload = f"file:///vector-uploads/{owner_hash}/{upload_id}"
+    dataset = f"file:///local-data/datasets/ab/ab{'c' * 62}"
     for url in (
         "file:///scan-source/catalog.tif",
         f"file:///local-data/geotiffs/ab/ab{'c' * 62}.tif",
+        f"{dataset}/annual%20rainfall.tif",
+        f"{dataset}/2026/01/temperature.TIFF",
         f"file:///processing-data/results/{attempt}/coverage.tif",
         f"file:///processing-data/results/{attempt}/result.TIFF",
         f"file:///vector-uploads/.raster-pins/{attempt}/data.tif",
@@ -364,6 +367,14 @@ def test_source_url_rule_allows_published_rasters_only_on_expected_mounts() -> N
         f"file:///local-data/geotiffs/aa/.pending-{'a' * 64}.tif",
         f"file:///local-data/staging/aa/{'a' * 64}.tif",
         "file:///local-data/geotiffs/aa/../unrelated.tif",
+        f"file:///local-data/datasets/aa/{'b' * 64}/rainfall.tif",
+        f"file:///local-data/datasets/ab/.pending-ab{'c' * 62}/rainfall.tif",
+        f"{dataset}/rainfall.tif.msk",
+        f"{dataset}/../rainfall.tif",
+        f"{dataset}/2026/%2E%2e/rainfall.tif",
+        f"{dataset}/2026/..%2frainfall.tif",
+        f"{dataset}/2026/..%5Crainfall.tif",
+        f"{dataset}/rainfall.txt?name=rainfall.tif",
         f"file:///processing-data/results/{attempt}/../secret.tif",
         f"file:///processing-data/results/{attempt}/manifest.json",
         f"file:///vector-uploads/.raster-pins/{attempt}/item.json",
