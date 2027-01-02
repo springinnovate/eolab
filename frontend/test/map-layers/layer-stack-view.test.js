@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import { AnnotationLayerControls } from "../../src/annotations/layer-controls.js";
 import { AnnotationModel } from "../../src/annotations/model.js";
 import { MapLayerStackView } from "../../src/map-layers/layer-stack-view.js";
-import { comparisonLabels } from "../../src/comparison-labels.js";
 
 /** Minimal DOM element used by the raster layer-stack view tests. */
 class FakeLayerStackElement extends EventTarget {
@@ -924,19 +923,15 @@ test("layer sources stay visible independently of names, view keys and map visib
   for (const row of view.list.children) assert.equal(actionControl(row, "name").getAttribute("aria-pressed"), "true");
 });
 
-test("repeated map names lead with their differences and keep full command targets", () => {
-  const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc, {
-    formatNames: comparisonLabels,
-  });
+test("similar map layers keep their full names in rows, commands, search and the current key", () => {
+  const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const layers = LAYERS.map((layer, index) => ({...layer,
     label: `Projected return period of the historical ${index === 2 ? 30 : 10}-year river flood, 2071–2100 (${index === 0 ? "A" : "B"})`}));
   view.render(layers, layers[0].key);
   const rows = doc.querySelector("#raster-layer-list").children;
-  assert.deepEqual(rows.map(row => actionControl(row, "name").textContent), ["10-year · A", "10-year · B", "30-year · B"]);
-  const context = row => elementsByClass(row, "map-layer-context").find(label => !label.hidden)?.textContent;
-  assert.match(context(rows[0]) ?? "", /river flood, 2071–2100/);
-  assert.equal(context(rows[1]), undefined);
-  assert.match(doc.querySelector("#current-layer-title").textContent, /^10-year · A/);
+  assert.deepEqual(rows.map(row => actionControl(row, "name").textContent), layers.map(layer => layer.label));
+  assert.equal(elementsByClass(view.list, "map-layer-context").length, 0);
+  assert.equal(doc.querySelector("#current-layer-title").textContent, layers[0].label);
   assert.equal(actionControl(rows[1], "name").getAttribute("aria-label"), `Make ${layers[1].label} current`);
   actionControl(rows[1], "details").dispatchEvent(new Event("click"));
   const panel = elementsByClass(rows[1], "map-layer-details")[0];
@@ -950,16 +945,23 @@ test("repeated map names lead with their differences and keep full command targe
   actionControl(rows[0], "calculate").dispatchEvent(new Event("click"));
   assert.equal(elementsByClass(rows[0], "map-layer-details")[0].popoverOpen, false);
   const search = doc.querySelector("#find-map-layer");
-  search.value = "10-year · B";
+  search.value = "10-year river flood, 2071–2100 (B)";
   search.dispatchEvent(new Event("input"));
   assert.deepEqual(rows.map(row => row.hidden), [true, false, true]);
-  assert.match(context(rows[1]), /river flood, 2071–2100/);
+  assert.equal(actionControl(rows[1], "name").textContent, layers[1].label);
   search.value = "";
   view.render(layers.map(layer => ({...layer, valueUnit: "yr", label: layer.label.replace("flood,", "flood (yr),")})), layers[0].key);
-  assert.equal(doc.querySelector("#current-layer-title").textContent, "10-year · A (yr)");
+  assert.equal(doc.querySelector("#current-layer-title").textContent, layers[0].label.replace("flood,", "flood (yr),"));
   assert.equal(doc.querySelector("#current-layer-title").title, layers[0].label.replace("flood,", "flood (yr),"));
-  const custom = ["Annual temperature during  season in Brazil", "Annual temperature during wet season in Brazil"];
-  assert.deepEqual(comparisonLabels(custom).map(label => label.text), custom);
+  const names = [
+    "Global Hottest-Day Temperature — Projected SSP2-4.5 20-Year Average, 2081–2100 (CMIP6)",
+    "Recovery after disturbance at active and passive sites — restoration",
+    "North",
+  ];
+  view.render(layers.map((layer, index) => ({...layer, label: names[index]})), layers[0].key);
+  assert.deepEqual(view.list.children.map(row => actionControl(row, "name").textContent), names);
+  assert.equal(elementsByClass(view.list, "map-layer-context").length, 0);
+  assert.equal(elementsByClass(view.list, "map-layer-group-name").length, 0);
 });
 
 test("full names stay on the card while More actions preserves disclosure and utility focus through refresh and reorder", () => {
@@ -1293,8 +1295,9 @@ test("named local outputs expose Rename and full keyboard-inspectable names", ()
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const label = "Coverage · A long named model run · 2026_10_12_14_35_22";
   const layer = {...LAYERS[0], item: null, label, sourceName: label,
-    group: {id: "run", label: "A long named model run · 2026_10_12_14_35_22"}};
-  view.bind({onRename() {}});
+    group: {id: "run", label: "A long named model run · 2026_10_12_14_35_22", actionLabel: "Delete run and results"}};
+  const actions = [];
+  view.bind({onRename() {}, onGroupAction: id => actions.push(id)});
   view.render([layer], layer.key);
   const list = doc.querySelector("#raster-layer-list");
   assert.ok(actionControl(list.children[0], "rename"));
@@ -1308,8 +1311,13 @@ test("named local outputs expose Rename and full keyboard-inspectable names", ()
   assert.equal(group.title, layer.group.label);
   assert.match(list.children[0].getAttribute("aria-label"), /A long named model run/);
   name.focus();
-  view.render([layer], layer.key);
+  const second = {...layer, key: "area", label: "Area — restoration"};
+  view.render([layer, second], layer.key);
+  assert.deepEqual(elementsByClass(list, "map-layer-group-name").map(heading => heading.textContent), [layer.group.label]);
+  assert.deepEqual(elementsByClass(list, "raster-layer-name").map(button => button.textContent), [label, second.label]);
   assert.equal(doc.activeElement, elementsByClass(list, "raster-layer-name")[0]);
+  actionControl(list.children[0], "group-action").dispatchEvent(new Event("click"));
+  assert.deepEqual(actions, [layer.group.id]);
 });
 
 test("heading counts retained layers through mixed, hidden, single-type, and empty maps", () => {
@@ -1392,7 +1400,7 @@ test("layer names notify Lasso, update only a visible 1D histogram and never ope
   doc.elements.set("#raster-comparison-mode", dimensions);
   const visitorAvailability = {histogramBox: true};
   const dependencies = {
-    document: doc, MapLayerStackView, comparisonLabels, visitorAvailability, isSharedViewer: false, heatMap: null,
+    document: doc, MapLayerStackView, visitorAvailability, isSharedViewer: false, heatMap: null,
     mapInteractionTools: {followCurrentLayer: key => current.push(key)},
     histogramHeaders: new Set(["histogram-placement", "histogram"]), dimensions,
     latestHistogramPresentation: null,

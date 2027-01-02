@@ -182,17 +182,14 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
-     * @param {(names:string[])=>{text:string,context:string}[]} [options.formatNames] Captions and shared headings in layer order, for display only.
      * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
      * @param {()=>void} [options.onCloseLayerDetails] Dismiss the visible layer visit and its source from the header.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
     constructor(documentContext = globalThis.document, {
         allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails,
-        formatNames = names => names.map(text => ({text, context: ""})),
     } = {}) {
         this.allowRemoval = allowRemoval;
-        this.formatNames = formatNames;
         this.styleTarget = null;
         /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
         this.styleBrush = null;
@@ -224,7 +221,7 @@ export class MapLayerStackView {
         };
         this.search?.addEventListener("input", this.filterRows);
         this.visibleOnly?.addEventListener("click", this.toggleVisibleOnly);
-        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string,context?:HTMLElement}>} */
+        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
         this.layerRows = new Map();
         /** @type {string|null} Copy whose details or source are visible. */
         this.inspectedLayerKey = null;
@@ -626,24 +623,14 @@ export class MapLayerStackView {
             if (names.has(label)) repeated.add(label);
             names.add(label);
         }
-        const captions = this.formatNames(layers.map(layer => layer.label));
         const rows = layers.map((layer, index) => this.#buildRow(
             layer,
             index,
             layers.length,
             activeKey,
             focusTargets,
-            repeated.has(layer.label), layer.group ? layer.label : captions[index].text
+            repeated.has(layer.label)
         ));
-        rows.forEach((row, index) => {
-            const layer = layers[index], caption = captions[index];
-            if (layer.group || !caption.context) return;
-            const heading = this.documentContext.createElement("strong");
-            heading.className = "map-layer-context";
-            heading.textContent = caption.context;
-            row.prepend(heading);
-            this.layerRows.get(layer.key).context = heading;
-        });
         this.#showCurrentLegend();
         const display = rows.map((row, index) => ({ row, layer: layers[index], groupId: layers[index].group?.id }));
         for (const [removal, card] of this.removalCards) {
@@ -853,7 +840,6 @@ export class MapLayerStackView {
      * @param {string|null} activeKey Active layer key.
      * @param {Map<string,Element>} focusTargets Rendered focus targets.
      * @param {boolean} duplicateName Include the position for layers that share a display name.
-     * @param {string} caption Distinguishing words for the narrow name column.
      * @return {HTMLLIElement} Complete accessible row.
      */
     #buildRow(
@@ -862,8 +848,7 @@ export class MapLayerStackView {
         layerCount,
         activeKey,
         focusTargets,
-        duplicateName,
-        caption
+        duplicateName
     ) {
         const typeLabel = layer.datasetKind === "annotation" ? "Polygons" :
             layer.typeLabel ?? ({ raster: "Raster", vector: "Vector" }[layer.datasetKind] ?? "Layer");
@@ -897,12 +882,9 @@ export class MapLayerStackView {
         visibility.addEventListener("change", () => this.handlers?.onVisibility(layer.key, visibility.checked));
         this.#rememberFocusTarget(focusTargets, visibility);
         const details = this.#buildDetails(layer, focusTargets, accessibleName);
-        if (caption !== layer.label) {
-            details.name.textContent = caption;
-            details.name.title = accessibleName;
-        }
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
+        title.dataset.layerKind = layer.datasetKind;
         title.append(details.name);
         const metadata = this.documentContext.createElement("span");
         metadata.className = "map-layer-metadata";
@@ -1183,23 +1165,17 @@ export class MapLayerStackView {
             ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
     }
 
-    /** Keep shared wording on the first matching row without modifying map visibility or sample membership.
+    /** Filter the list and its selection without changing map visibility or sample membership.
      * @return {void}
      */
     #filterRows() {
         const listed = new Set();
-        let previousContext = "";
         for (const layer of this.layers) {
-            const {row, context} = this.layerRows.get(layer.key);
+            const {row} = this.layerRows.get(layer.key);
             row.hidden = !this.#matchesList(layer);
             if (row.hidden && this.details.get(layer.key)?.expanded) this.#toggleDetails(layer.key, false);
             if (row.hidden) continue;
             listed.add(layer.key);
-            if (context) {
-                context.hidden = context.textContent === previousContext;
-                row.classList.toggle("has-group-heading", !context.hidden);
-            }
-            previousContext = context?.textContent ?? "";
         }
         for (const key of this.selectedKeys) {
             if (!listed.has(key)) this.selectedKeys.delete(key);
@@ -1226,7 +1202,7 @@ export class MapLayerStackView {
      */
     #matchesSearch(layer) {
         const term = this.search?.value?.trim().toLowerCase();
-        return !term || [layer.label, layer.group?.label, layer.typeLabel, this.details.get(layer.key)?.name.textContent]
+        return !term || [layer.label, layer.group?.label, layer.typeLabel]
             .join(" ").toLowerCase().includes(term);
     }
 
@@ -1404,9 +1380,9 @@ export class MapLayerStackView {
             return;
         }
         const unit = layer.valueUnit ? "(" + layer.valueUnit + ")" : "";
-        const name = this.details.get(layer.key).name.textContent;
-        this.legendTitle.textContent = (layer.visible ? "" : "Hidden · ") + name + (name.includes(unit) ? "" : " " + unit);
-        this.legendTitle.title = layer.label + (layer.label.includes(unit) ? "" : " " + unit);
+        const title = layer.label + (layer.label.includes(unit) ? "" : " " + unit);
+        this.legendTitle.textContent = (layer.visible ? "" : "Hidden · ") + title;
+        this.legendTitle.title = title;
         const opacity = layer.effectiveOpacity ?? layer.opacity;
         const panel = this.legends.get(layer.key).panel;
         if (this.currentLegend.parentElement !== panel) panel.append(this.currentLegend);
