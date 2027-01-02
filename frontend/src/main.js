@@ -1877,6 +1877,20 @@ async function initializeCatalog(
         view: modelsView,
         allowedModelIds: visitorAvailability.allowedModelIds, recoveryScope: namedMapSlug ?? "",
         getCatalogItem,
+        /** Look up regional inputs without interrupting a user's Catalog search.
+         * @param {string[]} ids Published raster descriptor IDs for an assessment year.
+         * @param {AbortSignal} signal Cancel when the draft or year changes.
+         * @return {Promise<Object[]>} Exact identities, band metadata and analysis access.
+         * @throws {Error} If the Catalog request fails or is canceled.
+         */
+        findCatalogRasters: async (ids, signal) => {
+            const items = await new CatalogSearchClient(catalogUrl).findRasterDescriptors(ids, signal);
+            return items.map(item => ({
+                collectionId: item.collection, itemId: item.id, label: item.properties.title,
+                descriptorId: item.properties["eolab:descriptor_id"],
+                bands: item.assets.data?.["raster:bands"], ...analysisAccess.choice(item),
+            }));
+        },
         /** Show the chosen Catalog polygons in Map layers and zoom to their bounds.
          * @param {Object} selection Exact Catalog asset, layer and feature filter.
          * @param {AbortSignal} signal Cancel a pending addition or zoom after the choice changes.

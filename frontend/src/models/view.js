@@ -1022,8 +1022,10 @@ export class ModelsView {
                     }
                     continue;
                 }
+                if (value.assessmentYear !== undefined)
+                    list.append(this.element("dt", input.label), this.element("dd", `Regional Catalog rasters · Assessment year ${value.assessmentYear}`));
                 for (const [role, label] of [["predictors", "Predictor"], ["responses", "Observed response"]]) {
-                    for (const row of value[role]) list.append(this.element("dt", `${label}: ${row.name}${role === "predictors" && row.name === value.categoricalPredictor ? " (categorical)" : ""}`),
+                    for (const row of value[role]) list.append(this.element("dt", `${label}: ${row.name}${row.band ? ` · Band ${row.band}` : ""}${role === "predictors" && row.name === value.categoricalPredictor ? " (categorical)" : ""}`),
                         this.element("dd", row.source.kind === "uploadedRaster" ? savedMaskName(row.source, state.maskNames) : describeModelRaster(row.source, state)));
                 }
                 continue;

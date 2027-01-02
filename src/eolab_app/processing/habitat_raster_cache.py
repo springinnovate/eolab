@@ -383,28 +383,48 @@ def _manual_band_view(
     grid: RasterGrid,
     origin: tuple[float, float],
     scratch: Path,
+    band_index: int,
 ) -> Path:
     """Return an unmasked manual band on this grid, reusing canonical warped tiles.
 
     Args:
-        path: Authorized original single-band raster.
+        path: Authorized original raster.
         method: Resampling selected for this variable.
         scope: Immutable source namespace, or None for an attempt-only read.
         grid: Exact target grid for the current run.
         origin: Model's fixed lattice anchor, independent of the AOI.
         scratch: Unique private directory for this variable's views and links.
+        band_index: One-based source band selected for the variable.
 
     Returns:
         Attempt-owned view on the requested grid with invalid values represented by NaN.
 
     Raises:
+        ValueError: If the requested band is absent.
         RasterioError: If a source cannot be read or a tile cannot be written.
         OSError: If the private or shared storage cannot be used.
     """
     scratch.mkdir()
     with rasterio.open(path) as source:
+        if band_index not in source.indexes:
+            raise ValueError(f"The selected raster has no band {band_index}.")
+        multiple = source.count > 1
         direct = _same_lattice(source, grid)
         overlapping = _can_align_on_overlapping_tiles(source, grid, method)
+    if multiple:
+        from osgeo import gdal
+
+        # Expose the selected samples, mask and NoData to the ordinary warp
+        # without copying the source or resampling the unselected season.
+        selected = scratch / "selected.vrt"
+        with (
+            gdal.ExceptionMgr(),
+            gdal.Translate(
+                str(selected), str(path), format="VRT", bandList=[band_index]
+            ),
+        ):
+            pass
+        path = selected
     if direct or scope is None:
         with open_warped_raster(path, method, grid, scratch / "source.vrt") as (
             _,
@@ -413,6 +433,8 @@ def _manual_band_view(
             return Path(warped.name)
     pixel_x, pixel_y = grid.transform.a, -grid.transform.e
     lattice = [grid.crs.to_wkt(), origin, pixel_x, pixel_y, method.name, _TILE_SIZE]
+    if multiple:
+        lattice.append(band_index)
     if not overlapping:
         lattice.extend((tuple(grid.transform), grid.width, grid.height))
     digest = hashlib.sha256(json.dumps(lattice).encode()).hexdigest()
@@ -472,6 +494,7 @@ def prepare_manual_habitat_bands(
     origin: tuple[float, float],
     directory: Path,
     *,
+    band_indexes: Mapping[str, int] | None = None,
     on_band: Callable[[int, int], None] | None = None,
 ) -> Iterator[dict[str, Path]]:
     """Expose authorized, unmasked manual predictor and response values for this run.
@@ -482,12 +505,14 @@ def prepare_manual_habitat_bands(
         grid: Exact target extent for the current run.
         origin: Model lattice anchor for reusable tile addresses.
         directory: Private calculation attempt.
+        band_indexes: One-based band by role. Unspecified roles read band one.
         on_band: Optional count of selected rasters ready to be read by this run.
 
     Yields:
         One single-band, target-sized raster keyed by selected input role.
 
     Raises:
+        ValueError: If a selected band does not exist.
         RasterioError: If a source cannot be read or aligned.
         OSError: If attempt or cache storage fails.
     """
@@ -497,7 +522,13 @@ def prepare_manual_habitat_bands(
             on_band(0, len(inputs))
         for role, (path, method) in inputs.items():
             bands[role] = _manual_band_view(
-                path, method, scopes.get(role), grid, origin, Path(temp) / role
+                path,
+                method,
+                scopes.get(role),
+                grid,
+                origin,
+                Path(temp) / role,
+                (band_indexes or {}).get(role, 1),
             )
             if on_band is not None:
                 on_band(len(bands), len(inputs))

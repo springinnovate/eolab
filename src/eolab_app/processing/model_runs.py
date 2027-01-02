@@ -309,13 +309,13 @@ def build_model_calculation_request(
 def describe_model_raster_source(
     metadata: ModelRasterSourceMetadata,
     *,
-    band: Literal[1, "all"] = 1,
+    band: int | Literal["all"] = 1,
 ) -> dict[str, str | int]:
     """Record which raster file or dated observation a model used in Run YAML.
 
     Args:
         metadata: Authorized catalog metadata, saved raster, observation, upload or run file.
-        band: Band one or all bands, according to the registered operation.
+        band: One-based band number or all bands used by the calculation.
 
     Returns:
         Source signature and band, plus the byte count for an upload or run file
@@ -352,6 +352,7 @@ def build_model_job_submission(
     invocation: ModelInvocation,
     source_metadata: ModelRasterSourceMetadata | TemporalVariableMetadata | None,
     additional_sources: dict[str, ModelRasterSourceMetadata] | None = None,
+    additional_bands: dict[str, int] | None = None,
 ) -> PreparedJobPlan:
     """Create a model job submission and save its recipe, inputs and software identity.
 
@@ -364,6 +365,7 @@ def build_model_job_submission(
             published checksum. None for an operation with no primary source.
         additional_sources: Authorized raster files or exact observation selections,
             keyed by the alias or input name used by the operation.
+        additional_bands: One-based band selections for additional raster inputs.
 
     Returns:
         A model job ready to queue, with the information needed for later Run YAML
@@ -418,7 +420,9 @@ def build_model_job_submission(
     }
     if additional_sources:
         metadata["execution"]["additionalSources"] = {
-            name: describe_model_raster_source(identity)
+            name: describe_model_raster_source(
+                identity, band=(additional_bands or {}).get(name, 1)
+            )
             for name, identity in additional_sources.items()
         }
     spec = ModelRunSpec(

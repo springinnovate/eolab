@@ -1258,6 +1258,11 @@ class ProcessingService:
             invocation,
             source_metadata,
             additional_sources,
+            additional_bands=(
+                operation.extra_source_bands(calculation)
+                if operation.extra_source_bands
+                else None
+            ),
         )
         if operation.training_rasters:
             training_sources = operation.training_rasters(calculation)

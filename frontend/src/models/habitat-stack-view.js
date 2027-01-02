@@ -1,4 +1,5 @@
-/** Choose Earth Engine inputs or a named raster stack for Habitat condition. */
+/** Choose regional Catalog inputs, prepared inputs or individual rasters for Habitat. */
+import { regionalYears } from "./habitat-catalog.js";
 
 import { HabitatBandMapAction } from "./habitat-input-map-picker.js";
 
@@ -30,6 +31,7 @@ export class HabitatStackView {
      * @param {(id:string,caption:string,input:HTMLElement)=>HTMLLabelElement} helpers.field Create a labelled field.
      * @param {(label:string,action:()=>void,className?:string)=>HTMLButtonElement} helpers.button Create a button.
      * @param {(select:HTMLSelectElement,choices:Object[],selected:string)=>void} helpers.options Update select choices.
+     * @param {Object[]} helpers.methods Available raster resampling options.
      * @param {Document} helpers.document Owning document, used to preserve focused edits.
      * @param {(host:HTMLElement,id:string,input:Object,onChange:(raster:Object|null)=>void,onResampling:(method:string)=>void)=>Object} helpers.buildRasterInput Build the ordinary raster chooser with row-specific source and method callbacks.
      * @param {(controls:Object,input:Object,value:Object,state:Object)=>boolean} helpers.renderRasterInput Update that chooser using current source availability.
@@ -37,16 +39,26 @@ export class HabitatStackView {
      * @param {string} name Recipe input name for this stack.
      * @param {{label:string}} input Declared stack input.
      */
-    constructor({element, field, button, options, document, buildRasterInput, renderRasterInput, captureStack}, handlers, name, input) {
-        Object.assign(this, {element, field, button, options, document, buildRasterInput, renderRasterInput, captureStack, handlers});
+    constructor({element, field, button, options, document, buildRasterInput, renderRasterInput, captureStack, methods}, handlers, name, input) {
+        Object.assign(this, {element, field, button, options, document, buildRasterInput, renderRasterInput, captureStack, handlers, methods});
         this.inputName = name;
         this.predictors = []; this.responses = []; this.nextRowId = 0; this.categoricalRow = null;
         this.root = element("section", "", "models-vector");
         this.root.setAttribute("aria-label", input.label);
         this.source = element("select");
-        this.source.addEventListener("change", () => handlers.onInput(name, {kind: this.source.value}));
-        this.options(this.source, [{value: "earthEngine", label: "Prepared Earth Engine rasters"},
-            {value: "manual", label: "Choose raster layers"}], "earthEngine");
+        this.source.addEventListener("change", () => {
+            const change = {kind: this.source.value};
+            if (change.kind === "manual") for (const role of ["predictors", "responses"]) {
+                if (!this.value[role].length) change[role] = [{name: role === "predictors" ? "predictor_1" : "response_1",
+                    raster: null, resampling: "nearest"}];
+            }
+            if (change.kind === "catalog") for (const role of ["predictors", "responses"]) {
+                const rows = this.value[role], first = role === "predictors" ? "predictor_1" : "response_1";
+                if (rows.length === 1 && !rows[0].raster && rows[0].name === first && !rows[0].weight &&
+                    rows[0].resampling === "nearest" && first !== this.value.categoricalPredictor) change[role] = [];
+            }
+            handlers.onInput(name, change);
+        });
         const attribution = element("p", "", "models-help");
         const modelLink = element("a", "NHI Terrestrial Integrity Modeling");
         modelLink.href = "https://github.com/springinnovate/nhi-terrestrial-integrity-modeling";
@@ -81,11 +93,31 @@ export class HabitatStackView {
         this.acquisitionStatus = element("p", "", "models-help"); this.acquisitionStatus.setAttribute("role", "status");
         this.retry = button("Reload years", () => handlers.onRefreshHabitat(name), "models-action");
         this.automatic.append(this.acquisitionStatus, this.retry);
+        this.regional = element("fieldset", "", "models-vector");
+        this.regional.setAttribute("aria-label", "Regional Catalog rasters");
+        this.regionalYear = element("select");
+        this.regionalYear.addEventListener("change", () => handlers.onInput(name, {regionalYear: Number(this.regionalYear.value)}));
+        this.regionalStatus = element("p", "", "models-help");
+        this.regionalStatus.setAttribute("role", "status");
+        this.regional.append(field(`models-${name}-catalog-year`, "Assessment year", this.regionalYear),
+            element("p", "Changing the year resets regional choices. The model uses a 500 m grid. Canopy height is a single map and the fire summaries span 2012–2026.", "models-help"),
+            this.regionalStatus, button("Reload Catalog rasters", () => handlers.onRefreshHabitat(name), "models-action"));
+        this.regionalGroups = {};
+        const choices = element("div", "", "models-habitat-datasets");
+        for (const [role, title] of [["predictors", "Environmental predictors"], ["responses", "Observed responses"]]) {
+            const root = element("details", "", "models-details"), summary = element("summary", title), list = element("ul");
+            root.append(summary);
+            if (role === "predictors") root.append(element("p", weightHelp, "models-help"));
+            root.append(list);
+            choices.append(root);
+            this.regionalGroups[role] = {summary, title, list, controls: new Map()};
+        }
+        this.regional.append(choices, element("p", "To include climate, terrain or soil, add Catalog rasters to Map layers and choose them below. The 2015–2019 prepared layers cover only parts of some areas. Check their coverage before use.", "models-help"));
         this.manual = element("fieldset", "", "models-vector");
         this.manual.setAttribute("aria-label", "Custom raster layers");
-        this.configurationGroup.append(field(`models-${name}-source`, "Input data", this.source), this.automatic, this.manual);
+        this.configurationGroup.append(field(`models-${name}-source`, "Input data", this.source), this.regional, this.automatic, this.manual);
         this.root.append(attribution, this.configurationGroup);
-        this.help = element("p", "Predictors describe environmental conditions. Observed responses are the ecosystem measurements to compare with the model's expectations. Each selected raster uses its first band.", "models-help");
+        this.help = element("p", "Predictors describe environmental conditions. Observed responses are the ecosystem measurements to compare with the model's expectations. Rasters added here use their first band.", "models-help");
         this.help.id = `models-${name}-help`;
         this.manual.append(this.help);
         this.groups = {};
@@ -194,6 +226,79 @@ export class HabitatStackView {
         }
     }
 
+    /** Keep the year, permission messages and separate seasons visible through edits.
+     * @return {void}
+     */
+    renderRegional() {
+        const {regionalYear, regionalRows, regionalLoading} = this.value;
+        this.options(this.regionalYear, regionalYears.map(year => ({value: String(year),
+            label: year === 2026 ? "2026 (partial)" : String(year)})), String(regionalYear));
+        const rows = regionalRows ?? [];
+        const unavailable = rows.filter(row => row.problem).length;
+        this.regionalStatus.textContent = [
+            regionalYear === 2026 ? "2026 is incomplete. The last observation varies by product." : "",
+            regionalYear < 2021 ? "No annual evapotranspiration rate is available for this year. Choose a suitable predictor." :
+                "The starting selection uses mean evapotranspiration alone to predict peak and median NDVI, EVI and NIRv. Review the predictors before interpreting scores.",
+            unavailable ? `${unavailable} unavailable. Open the lists to review the affected bands.` : "",
+        ].filter(Boolean).join(" ");
+        this.regionalStatus.hidden = !this.regionalStatus.textContent;
+        for (const [role, group] of Object.entries(this.regionalGroups)) {
+            const variables = rows.filter(row => row.role === role);
+            for (const [name, controls] of group.controls) {
+                if (!variables.some(row => row.name === name)) { controls.root.remove(); group.controls.delete(name); }
+            }
+            for (const row of variables) {
+                let controls = group.controls.get(row.name);
+                if (!controls) {
+                    controls = this.buildRegionalChoice(row);
+                    group.controls.set(row.name, controls);
+                    group.list.append(controls.root);
+                }
+                controls.title.textContent = row.label;
+                controls.detail.textContent = row.details;
+                controls.checkbox.checked = row.selected;
+                controls.checkbox.disabled = regionalLoading || Boolean(row.problem && !row.selected);
+                if (controls.weight) {
+                    controls.weight.setAttribute("aria-label", `Predictor distance weight for ${row.label}`);
+                    controls.weight.disabled = regionalLoading || !row.selected || Boolean(row.problem);
+                    if (this.document.activeElement !== controls.weight) controls.weight.value = String(row.weight);
+                }
+                this.options(controls.method, this.methods, row.resampling);
+                controls.method.parentElement.hidden = controls.method.disabled = !row.selected || Boolean(row.problem) || regionalLoading;
+                controls.method.setAttribute("aria-label", `Resampling for ${row.label}`);
+            }
+            group.summary.textContent = `${group.title} · ${variables.filter(row => row.selected).length} selected`;
+        }
+    }
+
+    /** Build a stable control for a specific source variable and growing season.
+     * @param {Object} row Regional variable and role.
+     * @return {Object} Controls updated in place on year changes and weight edits.
+     */
+    buildRegionalChoice({name, role}) {
+        const root = this.element("li"), label = this.element("label", "", "models-habitat-dataset-choice");
+        const checkbox = this.element("input"), title = this.element("span");
+        checkbox.type = "checkbox";
+        label.append(checkbox, title);
+        const id = `models-${this.inputName}-catalog-${name}`;
+        const detail = this.element("div", "", "models-habitat-dataset-details");
+        detail.id = id + "-details";
+        checkbox.setAttribute("aria-describedby", detail.id);
+        root.append(label, detail);
+        /** Edit the current year's row, preserving focus and other selections.
+         * @param {{selected?:boolean,weight?:string,resampling?:string}} change Edited variable fields.
+         * @return {void}
+         */
+        const edit = change => this.handlers.onInput(this.inputName, {regionalRows:
+            this.value.regionalRows.map(row => row.name === name ? {...row, ...change} : row)});
+        checkbox.addEventListener("change", () => edit({selected: checkbox.checked}));
+        const weight = role === "predictors" ? this.buildWeight(root, id + "-weight", value => edit({weight: value})) : null;
+        const method = this.element("select");
+        root.append(this.field(id + "-method", "Resampling", method));
+        method.addEventListener("change", () => edit({resampling: method.value}));
+        return {root, title, detail, checkbox, weight, method};
+    }
+
     /** Add one explicitly named row without changing the existing choices.
      * @param {"predictors"|"responses"} role Scientific role receiving another raster.
      * @return {void}
@@ -210,7 +315,7 @@ export class HabitatStackView {
     /** Replace one row and follow a renamed categorical predictor.
      * @param {"predictors"|"responses"} role Scientific role being edited.
      * @param {Object} controls Stable controls identifying the edited row.
-     * @param {{name?:string,raster?:Object|null,resampling?:string,weight?:string}} change New variable name, raster or preparation method.
+     * @param {{name?:string,raster?:Object|null,resampling?:string,weight?:string,band?:number}} change New variable name, raster or preparation method.
      * @return {void}
      */
     editRow(role, controls, change) {
@@ -249,7 +354,7 @@ export class HabitatStackView {
         const controls = {root, legend, name, definition, index: this[role].length};
         if (role === "predictors") controls.weight = this.buildWeight(root, id + "-weight",
             weight => this.editRow(role, controls, {weight}));
-        const raster = this.buildRasterInput(root, id, definition, value => this.editRow(role, controls, {raster: value}),
+        const raster = this.buildRasterInput(root, id, definition, value => this.editRow(role, controls, {raster: value, band: 1}),
             resampling => this.editRow(role, controls, {resampling}));
         controls.raster = raster; controls.source = raster.source; controls.resampling = raster.resampling;
         name.addEventListener("input", () => this.editRow(role, controls, {name: name.value}));
@@ -266,7 +371,11 @@ export class HabitatStackView {
     render(draft, state) {
         this.value = draft.inputs[this.inputName];
         const automatic = this.value.kind === "earthEngine", configuration = this.value.configuration;
-        this.source.value = this.value.kind;
+        const regional = this.value.kind === "catalog";
+        this.options(this.source, [...(this.value.supportsRegional || regional ? [{value: "catalog", label: "Regional Catalog rasters"}] : []),
+            {value: "earthEngine", label: "Prepared Earth Engine rasters"}, {value: "manual", label: "Choose raster layers"}], this.value.kind);
+        this.regional.hidden = this.regional.disabled = !regional;
+        if (regional) this.renderRegional();
         this.manual.hidden = this.manual.disabled = automatic;
         this.automatic.hidden = this.automatic.disabled = !automatic;
         this.bandChoices.hidden = !configuration;

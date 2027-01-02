@@ -80,6 +80,56 @@ def _grid(left: int = 0, spacing: int = 500) -> RasterGrid:
     )
 
 
+@pytest.mark.parametrize("cached", [False, True])
+def test_habitat_seasons_share_a_source_but_keep_separate_values(
+    tmp_path: Path, cached: bool
+) -> None:
+    """Check both seasons, including NoData and a repeated second-season read.
+
+    Args:
+        tmp_path: Private source and attempt directory.
+        cached: Whether the two variables share a persistent source namespace.
+    """
+    path = tmp_path / "seasons.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        count=2,
+        width=256,
+        height=256,
+        dtype="int16",
+        crs="EPSG:6933",
+        transform=from_origin(0, 64000, 250, 250),
+        nodata=-9999,
+    ) as source:
+        data = np.full((256, 256), 120, dtype="int16")
+        source.write(data, 1)
+        data[:] = 45
+        data[:4, :4] = -9999
+        data[4:8, :4] = 0
+        source.write(data, 2)
+
+    inputs = {role: (path, Resampling.nearest) for role in ("first", "second")}
+    scopes = {role: tmp_path / "shared" for role in inputs} if cached else {}
+    for _ in range(2):
+        with prepare_manual_habitat_bands(
+            inputs, scopes, _grid(), (0, 64000), tmp_path, band_indexes={"second": 2}
+        ) as prepared:
+            with rasterio.open(prepared["first"]) as first:
+                assert np.all(first.read(1) == 120)
+            with rasterio.open(prepared["second"]) as second:
+                values = second.read(1)
+                assert np.isnan(values[0, 0])
+                assert values[2, 0] == 0
+                assert np.all(values[4:, :] == 45)
+    with pytest.raises(ValueError, match="band 3"):
+        with prepare_manual_habitat_bands(
+            inputs, scopes, _grid(), (0, 64000), tmp_path, band_indexes={"second": 3}
+        ):
+            pytest.fail("An absent season must not fall back to the first band")
+
+
 def test_manual_alignment_reuses_overlapping_tiles_and_invalidates_inputs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

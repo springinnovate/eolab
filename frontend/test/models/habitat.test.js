@@ -4,6 +4,7 @@ import { bindModelVectorInputs, modelVectorSources } from "../../src/model-vecto
 import { describeDrawingVectorLayer } from "../../src/annotations/summary-area.js";
 import { exportAnnotationGeoJSON } from "../../src/annotations/geojson.js";
 import { ModelsController } from "../../src/models/controller.js";
+import { regionalVariables, regionalYears, resolveRegionalVariables } from "../../src/models/habitat-catalog.js";
 import { ModelsView } from "../../src/models/view.js";
 import { captureModelSubmission, createModelDraft, modelSourceKey } from "../../src/models/inputs.js";
 import { ProcessingRequestError } from "../../src/processing/api.js";
@@ -105,9 +106,10 @@ function setCheckbox(checkbox, checked) {
 /** Open Habitat setup with real Models components and explicit API boundaries.
  * @param {Object} [contextOverrides={}] Map choices to replace in the starting context.
  * @param {import("../../src/models/model-setup.js").ModelSetupDependencies["addAreaToMap"]} [addAreaToMap] Show the selected Catalog polygons as a retained map layer.
+ * @param {Function} [findCatalogRasters] Descriptor lookup for deployments using regional inputs.
  * @return {Promise<Object>} Controller, view, source choices and captured API requests.
  */
-async function fixture(contextOverrides = {}, addAreaToMap = async () => {}) {
+async function fixture(contextOverrides = {}, addAreaToMap = async () => {}, findCatalogRasters) {
     const requests = [], filters = [], values = new Map();
     const uploads = [], released = [], shownFiles = [];
     const context = {
@@ -135,7 +137,7 @@ async function fixture(contextOverrides = {}, addAreaToMap = async () => {}) {
     const doc = new SummaryControlDocument(), view = new ModelsView(doc);
     const jobs = {subscribe: () => () => {}, tracked: new Set(), schedule() {}, accept() {}};
     let id = 0;
-    const controller = new ModelsController({api, jobs, view, showOutput: async (_job, file) => { shownFiles.push(file.artifactId); }, getContext: () => ({...context,
+    const controller = new ModelsController({api, jobs, view, findCatalogRasters, showOutput: async (_job, file) => { shownFiles.push(file.artifactId); }, getContext: () => ({...context,
         vectors: [...context.vectors.map(value => ({geometryKind: "polygon", ...value})),
             ...modelVectorSources([], (context.drawings ?? []).map(target => describeDrawingVectorLayer(target)))]}), addAreaToMap,
         bindVectorInputs: (inputs, acquired, isCurrent) => bindModelVectorInputs(inputs, {readLayer: key => {
@@ -192,6 +194,115 @@ function chooseStack(harness) {
     edit(controls.responses[0].source, modelSourceKey(harness.context.rasters[2]));
     edit(controls.categorical, "habitat_type");
 }
+
+/** Provide distinct Catalog IDs including both seasons in the same Item.
+ * @param {string[]} ids Requested published descriptors.
+ * @return {Object[]} Analysis choices for the fixture's mounted assets.
+ */
+function regionalRasters(ids) {
+    return ids.map((descriptorId, index) => ({
+        descriptorId, collectionId: "eolab-mounted-geotiffs", itemId: `geotiff-${(index + 100).toString(16).padStart(24, "0")}`,
+        label: `Published ${descriptorId}`, bands: /greenup|season-length/.test(descriptorId)
+            ? [{unit: "days"}, {unit: "days"}] : [{unit: "1"}],
+    }));
+}
+
+test("regional years cover the 431 published rasters and distinguish periods, proxies and seasonal bands", () => {
+    const rows = regionalYears.flatMap(regionalVariables);
+    const descriptors = new Set(rows.map(row => row.descriptorId));
+    assert.equal(descriptors.size, 431);
+    assert.ok(descriptors.has("gpw-ugpp-v1-2-0-2000-regional"));
+    assert.ok(descriptors.has("mod13q1-061-nirv-p95-2026-regional"));
+    assert.ok(!descriptors.has("mod17a3hgf-061-gpp-2026-regional"));
+    assert.equal(rows.filter(row => row.band === 2).length, 76);
+    assert.equal(rows.filter(row => row.period && row.selected).length, 0);
+    assert.equal(regionalVariables(2000).some(row => row.name.includes("time_since_burn")), false);
+    assert.equal(regionalVariables(2025).filter(row => row.period).length, 3);
+});
+
+test("regional submission uses both seasons, exact Catalog identities, weights and the chosen area without a prepared request", async t => {
+    const lookups = [];
+    const h = await fixture({}, undefined, async ids => { lookups.push(ids); return regionalRasters(ids); });
+    t.after(() => h.controller.destroy());
+    h.api.getHabitatEarthEngineOptions = h.api.getHabitatPreparationCoverage = assert.fail;
+    const {stack, area} = h.view.setup.inputs;
+    assert.equal(h.controller.state.draft.inputs.stack.configuration, null);
+    assert.equal(stack.source.value, "catalog");
+    assert.equal(stack.regionalYear.value, "2025");
+    assert.equal(stack.automatic.hidden, true);
+    assert.equal(lookups.length, 1);
+    await choosePreparationSelection(h, 1);
+    await chooseVector(h, "references", h.context.vectors[1], "South");
+    assert.doesNotMatch(area.preparationSelection.status.textContent, /All required inputs/);
+    edit(stack.regionalYear, "2024"); await settle();
+    const responses = stack.regionalGroups.responses.controls;
+    const first = responses.get("mcd12q2_061_greenup_season_1");
+    const second = responses.get("mcd12q2_061_greenup_season_2");
+    assert.match(second.title.textContent, /Season 2/);
+    assert.match(second.detail.textContent, /days/);
+    setCheckbox(first.checkbox, true); setCheckbox(second.checkbox, true);
+    edit(second.method, "average");
+    const predictor = stack.regionalGroups.predictors.controls.get("mod16a2_061_et_mean_rate");
+    edit(predictor.weight, "2", "input");
+    stack.addPredictor.dispatchEvent(new Event("click"));
+    edit(stack.predictors[0].name, "landform", "input");
+    edit(stack.predictors[0].source, modelSourceKey(h.context.rasters[1]));
+    edit(stack.categorical, "landform");
+    assert.equal(h.view.setup.run.disabled, false, stack.status.textContent);
+    await h.controller.submit(); await settle();
+    const inputs = h.requests[0].inputs;
+    assert.deepEqual(inputs.area.selection, preparationSelections[1]);
+    assert.equal(inputs.stack.assessmentYear, 2024);
+    assert.equal(inputs.stack.categoricalPredictor, "landform");
+    assert.deepEqual(inputs.stack.predictorWeights, {mod16a2_061_et_mean_rate: 2});
+    assert.equal(inputs.stack.responses.length, 8);
+    assert.deepEqual(inputs.stack.responses[6].source, inputs.stack.responses[7].source);
+    assert.equal(inputs.stack.responses[7].band, 2);
+    assert.equal(inputs.preparation.resampling.response_7, "average");
+    assert.deepEqual(Object.keys(inputs.stack.responses[7].source).sort(), ["collectionId", "itemId"]);
+    assert.equal(lookups[1].filter(id => id.includes("mcd12q2-061-greenup-2024")).length, 1);
+    await h.controller.duplicateRun(); await settle();
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "another").inputs, inputs);
+});
+
+test("a superseded lookup cannot change the year, and a failed lookup can be retried without Earth Engine", async t => {
+    const pending = [];
+    const h = await fixture({}, undefined, (ids, signal) => new Promise((resolve, reject) => pending.push({ids, signal, resolve, reject})));
+    t.after(() => h.controller.destroy());
+    const stack = h.view.setup.inputs.stack;
+    edit(stack.regionalYear, "2026");
+    assert.equal(pending[0].signal.aborted, true);
+    pending[1].reject(new Error("Catalog offline")); await settle();
+    assert.match(stack.status.textContent, /Catalog offline/);
+    stack.regional.querySelector("button").dispatchEvent(new Event("click"));
+    pending[2].resolve(regionalRasters(pending[2].ids)); await settle();
+    pending[0].resolve(regionalRasters(pending[0].ids)); await settle();
+    assert.match(stack.regionalStatus.textContent, /incomplete/);
+    assert.equal(stack.regionalYear.value, "2026");
+    assert.equal(stack.regionalGroups.responses.controls.has("mcd12q2_061_greenup_season_1"), false);
+    assert.equal(h.controller.state.draft.inputs.stack.configuration, null);
+    assert.equal(h.requests.length, 0);
+});
+
+test("missing, ambiguous, restricted, wrong-band and replaced sources are never silently selected", () => {
+    const variables = regionalVariables(2025);
+    const rasters = regionalRasters([...new Set(variables.map(row => row.descriptorId))]);
+    const prior = resolveRegionalVariables(variables, rasters, null);
+    const [mean, max, fire, count] = rasters;
+    const changed = [{...mean, itemId: "geotiff-" + "a".repeat(24)}, max, max, {...fire, analysisRestriction: "Access key required"}, {...count, bands: []}];
+    const result = resolveRegionalVariables(variables, changed, prior);
+    assert.match(result[0].problem, /source changed/);
+    const reloaded = resolveRegionalVariables(variables, changed, result);
+    assert.match(reloaded[0].problem, /source changed/);
+    assert.equal(reloaded[0].raster.itemId, mean.itemId);
+    reloaded[0].selected = false;
+    assert.equal(resolveRegionalVariables(variables, changed, reloaded)[0].problem, "");
+    assert.match(result[1].problem, /Multiple/);
+    assert.match(result[2].problem, /Access key/);
+    assert.match(result[3].problem, /Unexpected/);
+    assert.match(result[4].problem, /Missing/);
+    assert.ok(resolveRegionalVariables(variables, [], null).every(row => !row.selected));
+});
 
 test("dataset rows map their own variables for the selected year without starting work while editing", async t => {
     const h = await fixture(); t.after(() => h.controller.destroy());
